@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import eu.kanade.tachiyomi.ui.player.controls.components.panels.SubtitlesBorderStyle
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
+import java.util.Locale
 
 class SubtitlePreferences(
     private val preferenceStore: PreferenceStore,
@@ -51,6 +52,15 @@ class SubtitlePreferences(
     fun subtitlesDelay() = preferenceStore.getInt("pref_subtitles_delay", 0)
     fun subtitlesSpeed() = preferenceStore.getFloat("pref_subtitles_speed", 1f)
     fun subtitlesSecondaryDelay() = preferenceStore.getInt("pref_subtitles_secondary_delay", 0)
+
+    // Real-time translation
+
+    fun translateSubtitles() = preferenceStore.getBoolean("pref_translate_subtitles", false)
+    fun translationLanguage() = preferenceStore.getString(
+        "pref_translation_language",
+        Locale.getDefault().language.ifBlank { "en" },
+    )
+    fun translationShowOriginal() = preferenceStore.getBoolean("pref_translation_show_original", false)
 }
 
 enum class SubtitleJustification(

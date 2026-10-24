@@ -85,6 +85,17 @@ fun SubtitlesMiscellaneousCard(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxWidth(),
             )
+            var translateSubs by remember { mutableStateOf(preferences.translateSubtitles().get()) }
+            SwitchPreference(
+                translateSubs,
+                onValueChange = {
+                    translateSubs = it
+                    preferences.translateSubtitles().set(it)
+                },
+                content = { Text(stringResource(AYMR.strings.pref_translate_subtitles)) },
+                modifier = Modifier
+                    .fillMaxWidth(),
+            )
             var subScale by remember {
                 mutableStateOf(MPVLib.getPropertyDouble("sub-scale").toFloat())
             }

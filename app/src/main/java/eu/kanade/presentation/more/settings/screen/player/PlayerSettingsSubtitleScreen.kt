@@ -6,6 +6,9 @@ import androidx.compose.runtime.remember
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
+import eu.kanade.tachiyomi.ui.player.utils.SubtitleTranslator
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentMap
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
@@ -78,6 +81,42 @@ object PlayerSettingsSubtitleScreen : SearchableSettings {
                 preference = blacklist,
                 dialogSubtitle = stringResource(AYMR.strings.pref_player_subtitle_blacklist_info),
                 title = stringResource(AYMR.strings.pref_player_subtitle_blacklist),
+            ),
+            getTranslationGroup(subtitlePreferences),
+        )
+    }
+
+    @Composable
+    private fun getTranslationGroup(subtitlePreferences: SubtitlePreferences): Preference.PreferenceGroup {
+        val languages = remember {
+            val locale = Locale.getDefault()
+            SubtitleTranslator.supportedLanguages
+                .map { code ->
+                    code to Locale.forLanguageTag(code).getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
+                }
+                .sortedBy { it.second }
+                .toMap()
+                .toPersistentMap()
+        }
+
+        return Preference.PreferenceGroup(
+            title = stringResource(AYMR.strings.pref_category_subtitle_translation),
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = subtitlePreferences.translateSubtitles(),
+                    title = stringResource(AYMR.strings.pref_translate_subtitles),
+                    subtitle = stringResource(AYMR.strings.pref_translate_subtitles_summary),
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = subtitlePreferences.translationLanguage(),
+                    entries = languages,
+                    title = stringResource(AYMR.strings.pref_translation_language),
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = subtitlePreferences.translationShowOriginal(),
+                    title = stringResource(AYMR.strings.pref_translation_show_original),
+                    subtitle = stringResource(AYMR.strings.pref_translation_show_original_summary),
+                ),
             ),
         )
     }

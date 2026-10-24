@@ -73,6 +73,8 @@ import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
+private const val HOLD_SPEED = 2.0
+
 @Composable
 fun GestureHandler(
     viewModel: PlayerViewModel,
@@ -108,6 +110,8 @@ fun GestureHandler(
     val preciseSeeking by gesturePreferences.playerSmoothSeek().collectAsState()
     val showSeekbar by gesturePreferences.showSeekBar().collectAsState()
     var isLongPressing by remember { mutableStateOf(false) }
+    // Speed to restore once the user lifts their finger, non-null only while the hold-to-speed-up gesture is active
+    var speedBeforeHold by remember { mutableStateOf<Double?>(null) }
     val currentVolume by viewModel.currentVolume.collectAsState()
     val currentMPVVolume by viewModel.currentMPVVolume.collectAsState()
     val currentBrightness by viewModel.currentBrightness.collectAsState()
@@ -119,7 +123,6 @@ fun GestureHandler(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeGestures)
             .pointerInput(Unit) {
-                val originalSpeed = viewModel.playbackSpeed.value
                 detectTapGestures(
                     onTap = {
                         if (controlsShown) viewModel.hideControls() else viewModel.showControls()
@@ -162,8 +165,11 @@ fun GestureHandler(
                         tryAwaitRelease()
                         if (isLongPressing) {
                             isLongPressing = false
-                            MPVLib.setPropertyDouble("speed", originalSpeed.toDouble())
-                            viewModel.playerUpdate.update { PlayerUpdates.None }
+                            speedBeforeHold?.let {
+                                speedBeforeHold = null
+                                MPVLib.setPropertyDouble("speed", it)
+                                viewModel.playerUpdate.update { PlayerUpdates.None }
+                            }
                         }
                         interactionSource.emit(PressInteraction.Release(press))
                     },
@@ -172,8 +178,14 @@ fun GestureHandler(
                         if (!isLongPressing) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             isLongPressing = true
-                            viewModel.pause()
-                            viewModel.sheetShown.update { Sheets.Screenshot }
+                            if (gesturePreferences.holdForDoubleSpeed().get()) {
+                                speedBeforeHold = viewModel.playbackSpeed.value.toDouble()
+                                MPVLib.setPropertyDouble("speed", HOLD_SPEED)
+                                viewModel.playerUpdate.update { PlayerUpdates.DoubleSpeed }
+                            } else {
+                                viewModel.pause()
+                                viewModel.sheetShown.update { Sheets.Screenshot }
+                            }
                         }
                     },
                 )
@@ -183,14 +195,21 @@ fun GestureHandler(
                 var startingPosition = position.toInt()
                 var startingX = 0f
                 var wasPlayerAlreadyPause = false
+                var ignoreDrag = false
                 detectHorizontalDragGestures(
                     onDragStart = {
+                        ignoreDrag = speedBeforeHold != null
+                        if (ignoreDrag) return@detectHorizontalDragGestures
                         startingPosition = position.toInt()
                         startingX = it.x
                         wasPlayerAlreadyPause = viewModel.paused.value
                         viewModel.updateIsSeeking(true)
                     },
                     onDragEnd = {
+                        if (ignoreDrag) {
+                            ignoreDrag = false
+                            return@detectHorizontalDragGestures
+                        }
                         viewModel.updatePlayBackPos(viewModel.seekPosition.value)
                         viewModel.updateIsSeeking(false)
                         viewModel.seekTo(viewModel.seekPosition.value.coerceIn(0f, duration).toInt(), preciseSeeking)
@@ -199,6 +218,7 @@ fun GestureHandler(
                         if (!wasPlayerAlreadyPause) viewModel.unpause()
                     },
                 ) { change, dragAmount ->
+                    if (ignoreDrag) return@detectHorizontalDragGestures
                     if (position <= 0f && dragAmount < 0) return@detectHorizontalDragGestures
                     if (position >= duration && dragAmount > 0) return@detectHorizontalDragGestures
                     calculateNewHorizontalGestureValue(startingPosition, startingX, change.position.x, 0.15f).let {

@@ -78,8 +78,10 @@ import eu.kanade.tachiyomi.ui.player.loader.EpisodeLoader
 import eu.kanade.tachiyomi.ui.player.loader.HosterLoader
 import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
+import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
 import eu.kanade.tachiyomi.ui.player.utils.AniSkipApi
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils.Companion.getStringRes
+import eu.kanade.tachiyomi.ui.player.utils.SubtitleTranslator
 import eu.kanade.tachiyomi.ui.player.utils.TrackSelect
 import eu.kanade.tachiyomi.ui.reader.SaveImageNotifier
 import eu.kanade.tachiyomi.util.editBackground
@@ -102,7 +104,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -169,6 +174,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val setAnimeViewerFlags: SetAnimeViewerFlags = Injekt.get(),
     internal val playerPreferences: PlayerPreferences = Injekt.get(),
     internal val gesturePreferences: GesturePreferences = Injekt.get(),
+    internal val subtitlePreferences: SubtitlePreferences = Injekt.get(),
     private val basePreferences: BasePreferences = Injekt.get(),
     private val getCustomButtons: GetCustomButtons = Injekt.get(),
     private val trackSelect: TrackSelect = Injekt.get(),
@@ -325,7 +331,78 @@ class PlayerViewModel @JvmOverloads constructor(
     private val _primaryButton = MutableStateFlow<CustomButton?>(null)
     val primaryButton = _primaryButton.asStateFlow()
 
+    // ====== Subtitle translation ======
+
+    private val subtitleTranslator = SubtitleTranslator()
+
+    private val _translatedSubtitle = MutableStateFlow("")
+
+    /** Translation of the subtitle line mpv is currently showing, empty when there is nothing to display. */
+    val translatedSubtitle = _translatedSubtitle.asStateFlow()
+
+    private var currentSubtitleText = ""
+    private var translationJob: Job? = null
+    private var isOriginalSubtitleHidden = false
+
+    /**
+     * Reacts to the translation settings: hides mpv's own rendering of the subtitle while the translated
+     * one is being drawn by [eu.kanade.tachiyomi.ui.player.controls.components.TranslatedSubtitle].
+     */
+    private fun setupSubtitleTranslation() {
+        combine(
+            subtitlePreferences.translateSubtitles().changes(),
+            subtitlePreferences.translationLanguage().changes(),
+            subtitlePreferences.translationShowOriginal().changes(),
+        ) { enabled, _, showOriginal -> enabled to showOriginal }
+            .onEach { (enabled, showOriginal) ->
+                setOriginalSubtitleHidden(enabled && !showOriginal)
+                translationJob?.cancel()
+                _translatedSubtitle.update { "" }
+                if (enabled) translateSubtitle(currentSubtitleText)
+            }
+            .launchIn(viewModelScope)
+    }
+
+    private fun setOriginalSubtitleHidden(hidden: Boolean) {
+        if (hidden == isOriginalSubtitleHidden) return
+        isOriginalSubtitleHidden = hidden
+        MPVLib.setPropertyString("sub-visibility", if (hidden) "no" else "yes")
+    }
+
+    /** Called every time mpv's `sub-text` property changes (empty string when the line ends). */
+    fun onSubtitleTextChanged(text: String) {
+        currentSubtitleText = text
+        if (subtitlePreferences.translateSubtitles().get()) translateSubtitle(text)
+    }
+
+    private fun translateSubtitle(rawText: String) {
+        translationJob?.cancel()
+        val text = SubtitleTranslator.clean(rawText)
+        if (text.isEmpty()) {
+            _translatedSubtitle.update { "" }
+            return
+        }
+
+        val language = subtitlePreferences.translationLanguage().get()
+        subtitleTranslator.cached(text, language)?.let { cached ->
+            _translatedSubtitle.update { cached }
+            return
+        }
+
+        // Don't keep showing the previous line while the new one is being translated
+        _translatedSubtitle.update { "" }
+        translationJob = viewModelScope.launchIO {
+            // Small debounce so that seeking/scrubbing doesn't fire a request for every line that goes by
+            delay(150)
+            val translated = subtitleTranslator.translate(text, language)
+            // If the request failed, fall back to the original line so we never leave the screen without subtitles
+            _translatedSubtitle.update { translated ?: if (isOriginalSubtitleHidden) text else "" }
+        }
+    }
+
     init {
+        setupSubtitleTranslation()
+
         viewModelScope.launchIO {
             try {
                 val buttons = getCustomButtons.getAll()

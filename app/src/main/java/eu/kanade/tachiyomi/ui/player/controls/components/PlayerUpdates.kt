@@ -19,9 +19,14 @@ package eu.kanade.tachiyomi.ui.player.controls.components
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,5 +59,20 @@ fun TextPlayerUpdate(
 ) {
     PlayerUpdate(modifier) {
         Text(text)
+    }
+}
+
+@Composable
+fun DoubleSpeedPlayerUpdate(
+    modifier: Modifier = Modifier,
+) {
+    PlayerUpdate(modifier) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("2x")
+            Icon(Icons.Filled.FastForward, contentDescription = null)
+        }
     }
 }

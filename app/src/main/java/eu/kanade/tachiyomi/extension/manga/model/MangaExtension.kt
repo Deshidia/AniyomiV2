@@ -43,6 +43,8 @@ sealed class MangaExtension {
         val apkName: String,
         val iconUrl: String,
         val repoUrl: String,
+        // Absolute APK url, provided by tachiyomix (index.pb) repos. Legacy repos derive it from repoUrl + apkName.
+        val apkUrl: String? = null,
     ) : MangaExtension() {
 
         data class MangaSource(

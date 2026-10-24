@@ -130,6 +130,9 @@
     <string name="single_action_playpause">Play/Pause</string>
     <string name="single_action_switch">Change episode</string>
     <string name="single_action_custom">Custom</string>
+    <string name="pref_category_long_press">Long press</string>
+    <string name="pref_hold_for_double_speed">Hold to play at 2x speed</string>
+    <string name="pref_hold_for_double_speed_summary">Press and hold the screen to speed up playback, release to go back to normal. Replaces the long press screenshot shortcut</string>
     <string name="pref_category_media_controls">Media controls</string>
     <string name="pref_media_previous">Previous</string>
     <string name="pref_media_playpause">Play/Pause</string>
@@ -158,6 +161,12 @@
     <string name="pref_player_subtitle_whitelist_info">Whitelist for subtitles. If a whitelist is defined, the first subtitle that contains a whitelisted word will be used. Multiple values can be delimited by a comma.</string>
     <string name="pref_player_subtitle_blacklist">Blacklist</string>
     <string name="pref_player_subtitle_blacklist_info">Blacklist for subtitles. If a blacklist is defined, all subtitles that contains a blacklisted word will be filtered out. Multiple values can be delimited by a comma.</string>
+    <string name="pref_category_subtitle_translation">Subtitle translation</string>
+    <string name="pref_translate_subtitles">Translate subtitles in real time</string>
+    <string name="pref_translate_subtitles_summary">Translates the current subtitle line with Google Translate while you watch. Needs an internet connection and only works with text subtitles</string>
+    <string name="pref_translation_language">Translate subtitles to</string>
+    <string name="pref_translation_show_original">Show original subtitles too</string>
+    <string name="pref_translation_show_original_summary">Displays the translation above the original line</string>
     <!-- Player settings - Audio -->
     <string name="pref_player_audio">Audio</string>
     <string name="pref_player_audio_summary">Preferred languages, pitch correction, audio channels</string>

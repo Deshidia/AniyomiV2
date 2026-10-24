@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.content.pm.PackageInfoCompat
 import dalvik.system.PathClassLoader
 import eu.kanade.domain.extension.manga.interactor.TrustMangaExtension
@@ -53,8 +54,11 @@ internal object MangaExtensionLoader {
     private const val METADATA_SOURCE_CLASS = "tachiyomi.extension.class"
     private const val METADATA_SOURCE_FACTORY = "tachiyomi.extension.factory"
     private const val METADATA_NSFW = "tachiyomi.extension.nsfw"
+    // tachiyomix (extensions-lib 1.6+) metadata
+    private const val METADATA_NAME = "tachiyomix.name"
+    private const val METADATA_EXTENSION_LIB = "tachiyomix.extensionLib"
     const val LIB_VERSION_MIN = 1.4
-    const val LIB_VERSION_MAX = 1.5
+    const val LIB_VERSION_MAX = 1.6
 
     @Suppress("DEPRECATION")
     private val PACKAGE_FLAGS = PackageManager.GET_CONFIGURATIONS or
@@ -249,9 +253,8 @@ internal object MangaExtensionLoader {
         val appInfo = pkgInfo.applicationInfo!!
         val pkgName = pkgInfo.packageName
 
-        val extName = pkgManager.getApplicationLabel(appInfo).toString().substringAfter(
-            "Tachiyomi: ",
-        )
+        val extName = appInfo.metaData?.getString(METADATA_NAME)?.takeIf { it.isNotBlank() }
+            ?: pkgManager.getApplicationLabel(appInfo).toString().substringAfter("Tachiyomi: ")
         val versionName = pkgInfo.versionName
         val versionCode = PackageInfoCompat.getLongVersionCode(pkgInfo)
 
@@ -261,7 +264,9 @@ internal object MangaExtensionLoader {
         }
 
         // Validate lib version
-        val libVersion = versionName.substringBeforeLast('.').toDoubleOrNull()
+        // Extensions built for lib 1.6+ declare the lib version in the manifest; older ones only in versionName
+        val libVersion = appInfo.metaData?.extensionLibVersion()
+            ?: versionName.substringBeforeLast('.').toDoubleOrNull()
         if (libVersion == null || libVersion < LIB_VERSION_MIN || libVersion > LIB_VERSION_MAX) {
             logcat(LogPriority.WARN) {
                 "Lib version is $libVersion, while only versions " +
@@ -395,6 +400,17 @@ internal object MangaExtensionLoader {
      *
      * @param pkgInfo The package info of the application.
      */
+    /**
+     * Reads `tachiyomix.extensionLib`, which is stored as a float in the manifest (e.g. 1.6),
+     * tolerating string values as well.
+     */
+    private fun Bundle.extensionLibVersion(): Double? {
+        if (!containsKey(METADATA_EXTENSION_LIB)) return null
+        val asFloat = getFloat(METADATA_EXTENSION_LIB, Float.NaN)
+        if (!asFloat.isNaN()) return asFloat.toString().toDoubleOrNull()
+        return getString(METADATA_EXTENSION_LIB)?.toDoubleOrNull()
+    }
+
     private fun isPackageAnExtension(pkgInfo: PackageInfo): Boolean {
         return pkgInfo.reqFeatures.orEmpty().any { it.name == EXTENSION_FEATURE }
     }
