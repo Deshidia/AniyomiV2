@@ -96,6 +96,7 @@ import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -380,6 +381,10 @@ class ReaderActivity : BaseActivity() {
             val isPagerType = ReadingMode.isPagerType(viewModel.getMangaReadingMode())
             val cropEnabled = if (isPagerType) cropBorderPaged else cropBorderWebtoon
 
+            val pageTranslationEnabled by viewModel.pageTranslationEnabled.collectAsState()
+            val pageTranslationShowOriginal by viewModel.pageTranslationShowOriginal.collectAsState()
+            val pageTranslationState by viewModel.pageTranslationState.collectAsState()
+
             ReaderContentOverlay(
                 brightness = state.brightnessOverlayValue,
                 color = colorOverlay.takeIf { colorOverlayEnabled },
@@ -427,6 +432,21 @@ class ReaderActivity : BaseActivity() {
                     menuToggleToast?.cancel()
                     menuToggleToast = toast(if (enabled) MR.strings.on else MR.strings.off)
                 },
+                translationEnabled = pageTranslationEnabled,
+                translationBusy = pageTranslationState.values.any { it.running },
+                showOriginal = pageTranslationShowOriginal,
+                onToggleTranslation = {
+                    val enabled = viewModel.togglePageTranslation()
+                    menuToggleToast?.cancel()
+                    menuToggleToast = toast(
+                        if (enabled) {
+                            AYMR.strings.manga_translation_enabled_toast
+                        } else {
+                            AYMR.strings.manga_translation_disabled_toast
+                        },
+                    )
+                },
+                onToggleShowOriginal = viewModel::togglePageTranslationOriginal,
                 onClickSettings = viewModel::openSettingsDialog,
             )
 

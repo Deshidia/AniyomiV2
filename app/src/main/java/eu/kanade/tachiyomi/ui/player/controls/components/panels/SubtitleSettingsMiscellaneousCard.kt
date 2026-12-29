@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import eu.kanade.presentation.player.components.ExpandableCard
 import eu.kanade.presentation.player.components.SliderItem
 import eu.kanade.presentation.player.components.SwitchPreference
@@ -45,6 +46,7 @@ import eu.kanade.tachiyomi.ui.player.controls.CARDS_MAX_WIDTH
 import eu.kanade.tachiyomi.ui.player.controls.components.sheets.toFixed
 import eu.kanade.tachiyomi.ui.player.controls.panelCardsColors
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
+import eu.kanade.tachiyomi.util.system.toast
 import `is`.xyz.mpv.MPVLib
 import tachiyomi.core.common.preference.deleteAndGet
 import tachiyomi.i18n.MR
@@ -93,6 +95,21 @@ fun SubtitlesMiscellaneousCard(modifier: Modifier = Modifier) {
                     preferences.translateSubtitles().set(it)
                 },
                 content = { Text(stringResource(AYMR.strings.pref_translate_subtitles)) },
+                modifier = Modifier
+                    .fillMaxWidth(),
+            )
+            val context = LocalContext.current
+            var geminiSubs by remember { mutableStateOf(preferences.geminiSubtitles().get()) }
+            SwitchPreference(
+                geminiSubs,
+                onValueChange = {
+                    geminiSubs = it
+                    if (it && preferences.geminiApiKey().get().isBlank()) {
+                        context.toast(AYMR.strings.toast_gemini_missing_key)
+                    }
+                    preferences.geminiSubtitles().set(it)
+                },
+                content = { Text(stringResource(AYMR.strings.pref_gemini_subtitles)) },
                 modifier = Modifier
                     .fillMaxWidth(),
             )

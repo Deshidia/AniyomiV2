@@ -167,6 +167,22 @@
     <string name="pref_translation_language">Translate subtitles to</string>
     <string name="pref_translation_show_original">Show original subtitles too</string>
     <string name="pref_translation_show_original_summary">Displays the translation above the original line</string>
+    <string name="pref_category_gemini_subtitles">AI subtitles (Gemini)</string>
+    <string name="pref_gemini_subtitles">Generate subtitles from audio with Gemini</string>
+    <string name="pref_gemini_subtitles_summary">Transcribes and translates the audio of the episode to Spanish with Google Gemini and adds it as a subtitle track. Needs an API key and an internet connection. The audio is sent to Google</string>
+    <string name="pref_gemini_api_key">Gemini API key</string>
+    <string name="pref_gemini_api_key_set">Configured</string>
+    <string name="pref_gemini_api_key_not_set">Not set. Get one at aistudio.google.com/apikey</string>
+    <string name="pref_gemini_api_key_info">Create a key in Google AI Studio (aistudio.google.com/apikey). It is stored only on this device. Gemini 4 Argon requires a paid (billing enabled) project</string>
+    <string name="pref_gemini_model">Gemini model</string>
+    <string name="pref_gemini_model_info">Model ID used to transcribe and translate. The default is the newest model (gemini-4-argon). Use gemini-3.8-flash for a faster and cheaper option</string>
+    <string name="gemini_subtitles_track_title">Gemini (ES)</string>
+    <string name="toast_gemini_missing_key">Set your Gemini API key in Settings > Player > Subtitles</string>
+    <string name="toast_gemini_started">Generating Spanish subtitles with Gemini…</string>
+    <string name="toast_gemini_invalid_key">Gemini rejected the API key</string>
+    <string name="toast_gemini_model_error">Gemini model not available: %s</string>
+    <string name="toast_gemini_no_audio">Could not extract the audio of this video</string>
+    <string name="toast_gemini_failed">Gemini subtitles failed: %s</string>
     <!-- Player settings - Audio -->
     <string name="pref_player_audio">Audio</string>
     <string name="pref_player_audio_summary">Preferred languages, pitch correction, audio channels</string>
@@ -340,6 +356,17 @@
     <string name="player_sheets_filters_warning">Some filters may not work on your current video driver</string>
     <!-- Sheets - Audio tracks -->
     <string name="player_sheets_add_ext_audio">Add external audio tracks</string>
+    <string name="player_sheets_audio_translation">Translate subtitles</string>
+    <string name="player_sheets_export_video">Save video with subtitles (MP4)</string>
+    <string name="video_export_channel_name">Video export</string>
+    <string name="video_export_translating">Translating subtitles… (%1$d/%2$d)</string>
+    <string name="video_export_encoding">Encoding video…</string>
+    <string name="video_export_done">Video saved to Downloads</string>
+    <string name="video_export_error">Could not export the video</string>
+    <string name="video_export_no_subtitles">No subtitle track selected</string>
+    <string name="video_export_image_subtitles">Image subtitles can\'t be burned in</string>
+    <string name="video_export_unsupported_video">This video can\'t be exported</string>
+    <string name="video_export_requires_newer_android">Exporting videos requires Android 10 or newer</string>
     <!-- Sheets - Quality list -->
     <string name="player_hoster_tap_to_load">Tap to load videos</string>
     <string name="player_hoster_failed">Failed to load videos</string>
@@ -621,4 +648,32 @@
     <string name="pref_download_fillermarked_items">Allow downloading of fillermarked episodes</string>
     <string name="show_episode_previews">Episode thumbnails</string>
     <string name="show_episode_summaries">Episode summaries</string>
+<!-- Manga page translation (Koharu Web pipeline) -->
+    <string name="pref_category_manga_translation">Page translation</string>
+    <string name="pref_manga_translation">Translate manga pages</string>
+    <string name="pref_manga_translation_summary">Reads each page with Google Lens, translates it and draws the text back into the bubbles, like the Koharu Web extension. Every translated page is uploaded to Google and needs an internet connection</string>
+    <string name="pref_manga_translation_source">Original language of the manga</string>
+    <string name="manga_translation_source_ja">Japanese (right to left)</string>
+    <string name="manga_translation_source_en">English</string>
+    <string name="pref_manga_translation_target">Translate pages to</string>
+    <string name="pref_manga_translation_provider">Translation provider</string>
+    <string name="manga_translation_provider_google">Google Translate (free, no key)</string>
+    <string name="manga_translation_provider_deepl">DeepL (free without key, or with API key)</string>
+    <string name="manga_translation_provider_llm_openai">LLM (OpenAI compatible)</string>
+    <string name="manga_translation_provider_llm_anthropic">Anthropic (Claude)</string>
+    <string name="pref_manga_translation_deepl_key">DeepL API key</string>
+    <string name="pref_manga_translation_deepl_key_summary">Optional. Free plan keys end with ":fx"; leave empty to use the free service of the DeepL apps</string>
+    <string name="pref_manga_translation_llm_base_url">LLM server URL</string>
+    <string name="pref_manga_translation_llm_api_key">LLM API key</string>
+    <string name="pref_manga_translation_llm_model">LLM model</string>
+    <string name="pref_manga_translation_llm_send_image">Send the page image to the LLM</string>
+    <string name="pref_manga_translation_llm_send_image_summary">Gives the model visual context (who is speaking, tone). Requires a model with vision</string>
+    <string name="pref_manga_translation_bubbles_only">Only translate speech bubbles</string>
+    <string name="pref_manga_translation_bubbles_only_summary">Ignores sound effects and text over the drawing</string>
+    <string name="pref_manga_translation_font">Translation font</string>
+    <string name="manga_translation_font_system">System default</string>
+    <string name="manga_translation_toggle">Translate pages</string>
+    <string name="manga_translation_show_original">Show original</string>
+    <string name="manga_translation_enabled_toast">Page translation enabled</string>
+    <string name="manga_translation_disabled_toast">Page translation disabled</string>
 </resources>

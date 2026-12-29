@@ -2,6 +2,7 @@ package eu.kanade.presentation.more.settings.screen.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
@@ -11,6 +12,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentMap
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.Locale
@@ -83,6 +85,7 @@ object PlayerSettingsSubtitleScreen : SearchableSettings {
                 title = stringResource(AYMR.strings.pref_player_subtitle_blacklist),
             ),
             getTranslationGroup(subtitlePreferences),
+            getGeminiGroup(subtitlePreferences),
         )
     }
 
@@ -116,6 +119,41 @@ object PlayerSettingsSubtitleScreen : SearchableSettings {
                     preference = subtitlePreferences.translationShowOriginal(),
                     title = stringResource(AYMR.strings.pref_translation_show_original),
                     subtitle = stringResource(AYMR.strings.pref_translation_show_original_summary),
+                ),
+            ),
+        )
+    }
+
+    @Composable
+    private fun getGeminiGroup(subtitlePreferences: SubtitlePreferences): Preference.PreferenceGroup {
+        // Never show the key itself in the list, only whether there is one
+        val apiKey by subtitlePreferences.geminiApiKey().collectAsState()
+
+        return Preference.PreferenceGroup(
+            title = stringResource(AYMR.strings.pref_category_gemini_subtitles),
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = subtitlePreferences.geminiSubtitles(),
+                    title = stringResource(AYMR.strings.pref_gemini_subtitles),
+                    subtitle = stringResource(AYMR.strings.pref_gemini_subtitles_summary),
+                ),
+                Preference.PreferenceItem.EditTextInfoPreference(
+                    preference = subtitlePreferences.geminiApiKey(),
+                    dialogSubtitle = stringResource(AYMR.strings.pref_gemini_api_key_info),
+                    title = stringResource(AYMR.strings.pref_gemini_api_key),
+                    subtitle = stringResource(
+                        if (apiKey.isBlank()) {
+                            AYMR.strings.pref_gemini_api_key_not_set
+                        } else {
+                            AYMR.strings.pref_gemini_api_key_set
+                        },
+                    ),
+                ),
+                Preference.PreferenceItem.EditTextInfoPreference(
+                    preference = subtitlePreferences.geminiModel(),
+                    dialogSubtitle = stringResource(AYMR.strings.pref_gemini_model_info),
+                    title = stringResource(AYMR.strings.pref_gemini_model),
+                    validate = { it.isNotBlank() },
                 ),
             ),
         )

@@ -2,11 +2,13 @@ package eu.kanade.tachiyomi.ui.browse.anime.source
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
@@ -17,6 +19,8 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.tachiyomi.ui.browse.anime.source.browse.BrowseAnimeSourceScreen
 import eu.kanade.tachiyomi.ui.browse.anime.source.globalsearch.GlobalAnimeSearchScreen
+import eu.kanade.tachiyomi.util.system.openGoogleLensApp
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -27,12 +31,22 @@ import tachiyomi.presentation.core.i18n.stringResource
 @Composable
 fun Screen.animeSourcesTab(): TabContent {
     val navigator = LocalNavigator.currentOrThrow
+    val context = LocalContext.current
     val screenModel = rememberScreenModel { AnimeSourcesScreenModel() }
     val state by screenModel.state.collectAsState()
 
     return TabContent(
         titleRes = AYMR.strings.label_anime_sources,
         actions = persistentListOf(
+            AppBar.Action(
+                title = stringResource(MR.strings.action_google_lens),
+                icon = Icons.Outlined.PhotoCamera,
+                onClick = {
+                    if (!context.openGoogleLensApp()) {
+                        context.toast(MR.strings.lens_not_installed)
+                    }
+                },
+            ),
             AppBar.Action(
                 title = stringResource(MR.strings.action_global_search),
                 icon = Icons.Outlined.TravelExplore,

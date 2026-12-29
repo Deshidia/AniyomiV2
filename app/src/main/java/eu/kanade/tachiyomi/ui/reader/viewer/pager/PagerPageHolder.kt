@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.translation.PageTranslator
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
@@ -15,6 +16,7 @@ import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
@@ -59,8 +61,18 @@ class PagerPageHolder(
      */
     private var loadJob: Job? = null
 
+    /**
+     * Job that watches the page translation state to show or hide the translated overlay (a
+     * port of the extension's "Ver original / Ver traducción").
+     */
+    private var translationJob: Job? = null
+
+    /** Whether the original image is animated: animated pages are never translated. */
+    private var isAnimatedImage = false
+
     init {
         loadJob = scope.launch { loadPageAndProcessStatus() }
+        translationJob = scope.launch { watchTranslation() }
     }
 
     /**
@@ -71,6 +83,8 @@ class PagerPageHolder(
         super.onDetachedFromWindow()
         loadJob?.cancel()
         loadJob = null
+        translationJob?.cancel()
+        translationJob = null
     }
 
     private fun initProgressIndicator() {
@@ -158,6 +172,7 @@ class PagerPageHolder(
                 Triple(source, isAnimated, background)
             }
             withUIContext {
+                isAnimatedImage = isAnimated
                 setImage(
                     source,
                     isAnimated,
@@ -173,12 +188,50 @@ class PagerPageHolder(
                     pageBackground = background
                 }
                 removeErrorLayout()
+                // The original image is on screen: show the translation right away if it is done.
+                refreshTranslationOverlay()
             }
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e)
             withUIContext {
                 setError()
             }
+        }
+    }
+
+    /**
+     * Shows or hides the translated overlay of this page. The original image below is never
+     * reloaded, so toggling is instant and keeps the exact zoom and position, and the overlay
+     * survives any reload or scroll of the page.
+     */
+    private fun refreshTranslationOverlay() {
+        val viewModel = viewer.activity.viewModel
+        val enabled = viewModel.pageTranslationEnabled.value
+        val showOriginal = viewModel.pageTranslationShowOriginal.value
+        val state = viewModel.pageTranslationState.value[PageTranslator.pageId(page)]
+        val translatedBitmap = if (enabled && !isAnimatedImage && page !is InsertPage &&
+            !viewer.config.dualPageSplit && !viewer.config.dualPageRotateToFit && !showOriginal
+        ) {
+            state?.bitmap
+        } else {
+            null
+        }
+        val contentBounds = if (translatedBitmap != null && viewer.config.imageCropBorders) {
+            state?.contentBounds
+        } else {
+            null
+        }
+        setTranslationOverlay(translatedBitmap, contentBounds)
+    }
+
+    private suspend fun watchTranslation() {
+        val viewModel = viewer.activity.viewModel
+        combine(
+            viewModel.pageTranslationState,
+            viewModel.pageTranslationShowOriginal,
+            viewModel.pageTranslationEnabled,
+        ) { _, _, _ -> true }.collectLatest {
+            refreshTranslationOverlay()
         }
     }
 

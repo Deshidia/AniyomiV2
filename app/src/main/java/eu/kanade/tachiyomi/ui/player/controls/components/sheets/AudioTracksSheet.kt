@@ -23,22 +23,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreTime
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import eu.kanade.tachiyomi.ui.player.PlayerViewModel.VideoTrack
+import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
 import kotlinx.collections.immutable.ImmutableList
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 @Composable
 fun AudioTracksSheet(
@@ -47,9 +56,13 @@ fun AudioTracksSheet(
     onSelect: (Int) -> Unit,
     onAddAudioTrack: () -> Unit,
     onOpenDelayPanel: () -> Unit,
+    onExportVideo: () -> Unit,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val subtitlePreferences = remember { Injekt.get<SubtitlePreferences>() }
+    val translationEnabled by subtitlePreferences.translateSubtitles().collectAsState()
+
     GenericTracksSheet(
         tracks = tracks,
         onDismissRequest = onDismissRequest,
@@ -57,6 +70,20 @@ fun AudioTracksSheet(
             TrackSheetTitle(
                 title = stringResource(AYMR.strings.pref_player_audio),
                 actions = {
+                    // Real-time translation, one tap away, no need to leave the player for it
+                    IconButton(
+                        onClick = { subtitlePreferences.translateSubtitles().set(!translationEnabled) },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Translate,
+                            contentDescription = stringResource(AYMR.strings.player_sheets_audio_translation),
+                            tint = if (translationEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                     TextButton(onClick = onOpenDelayPanel) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -79,6 +106,13 @@ fun AudioTracksSheet(
                 title = getTrackTitle(it),
                 isSelected = selectedId == it.id,
                 onClick = { onSelect(it.id) },
+            )
+        },
+        footer = {
+            AddTrackRow(
+                title = stringResource(AYMR.strings.player_sheets_export_video),
+                onClick = onExportVideo,
+                icon = Icons.Default.Download,
             )
         },
         modifier = modifier,

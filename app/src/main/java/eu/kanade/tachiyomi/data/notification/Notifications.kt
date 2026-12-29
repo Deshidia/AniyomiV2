@@ -82,6 +82,12 @@ object Notifications {
     const val ID_HTTP_SERVER = -901
 
     /**
+     * Notification channel and ids used for exporting the current video with burned subtitles.
+     */
+    const val CHANNEL_VIDEO_EXPORT = "video_export_channel"
+    const val ID_VIDEO_EXPORT = -902
+
+    /**
      * Notification channel and ids used for app and extension updates.
      */
     private const val GROUP_APK_UPDATES = "group_apk_updates"
@@ -182,6 +188,10 @@ object Notifications {
                 },
                 buildNotificationChannel(CHANNEL_HTTP_SERVER, IMPORTANCE_LOW) {
                     setName(context.stringResource(AYMR.strings.pref_http_server_name))
+                    setShowBadge(false)
+                },
+                buildNotificationChannel(CHANNEL_VIDEO_EXPORT, IMPORTANCE_LOW) {
+                    setName(context.stringResource(AYMR.strings.video_export_channel_name))
                     setShowBadge(false)
                 },
                 buildNotificationChannel(CHANNEL_APP_UPDATE, IMPORTANCE_DEFAULT) {

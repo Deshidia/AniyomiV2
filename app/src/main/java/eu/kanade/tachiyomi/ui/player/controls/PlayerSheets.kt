@@ -55,6 +55,7 @@ fun PlayerSheets(
     selectedAudio: Int,
     onAddAudio: (Uri) -> Unit,
     onSelectAudio: (Int) -> Unit,
+    onExportVideo: () -> Unit,
 
     // video sheet
     isLoadingHosters: Boolean,
@@ -131,6 +132,7 @@ fun PlayerSheets(
                 onSelect = onSelectAudio,
                 onAddAudioTrack = { audioPicker.launch(arrayOf("*/*")) },
                 onOpenDelayPanel = { onOpenPanel(Panels.AudioDelay) },
+                onExportVideo = onExportVideo,
                 onDismissRequest = onDismissRequest,
             )
         }

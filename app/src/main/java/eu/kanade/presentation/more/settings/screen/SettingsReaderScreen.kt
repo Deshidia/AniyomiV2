@@ -10,6 +10,7 @@ import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.translation.MangaTranslationPreferences
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableMap
@@ -70,6 +71,7 @@ object SettingsReaderScreen : SearchableSettings {
             getWebtoonGroup(readerPreferences = readerPref),
             getNavigationGroup(readerPreferences = readerPref),
             getActionsGroup(readerPreferences = readerPref),
+            getTranslationGroup(translationPreferences = Injekt.get()),
         )
     }
 
@@ -439,6 +441,124 @@ object SettingsReaderScreen : SearchableSettings {
                     preference = readerPreferences.folderPerManga(),
                     title = stringResource(MR.strings.pref_create_folder_per_manga),
                     subtitle = stringResource(MR.strings.pref_create_folder_per_manga_summary),
+                ),
+            ),
+        )
+    }
+
+    @Composable
+    private fun getTranslationGroup(translationPreferences: MangaTranslationPreferences): Preference.PreferenceGroup {
+        val provider by translationPreferences.provider().collectAsState()
+        val isDeepl = provider == MangaTranslationPreferences.Provider.DEEPL
+        val isLlm = provider == MangaTranslationPreferences.Provider.LLM_OPENAI ||
+            provider == MangaTranslationPreferences.Provider.LLM_ANTHROPIC
+
+        return Preference.PreferenceGroup(
+            title = stringResource(AYMR.strings.pref_category_manga_translation),
+            preferenceItems = persistentListOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.enabled(),
+                    title = stringResource(AYMR.strings.pref_manga_translation),
+                    subtitle = stringResource(AYMR.strings.pref_manga_translation_summary),
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = translationPreferences.sourceLanguage(),
+                    entries = persistentMapOf(
+                        MangaTranslationPreferences.SourceLanguage.JAPANESE to
+                            stringResource(AYMR.strings.manga_translation_source_ja),
+                        MangaTranslationPreferences.SourceLanguage.ENGLISH to
+                            stringResource(AYMR.strings.manga_translation_source_en),
+                    ),
+                    title = stringResource(AYMR.strings.pref_manga_translation_source),
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = translationPreferences.targetLanguage(),
+                    entries = persistentMapOf(
+                        "es" to "Español",
+                        "en-US" to "English (US)",
+                        "en-GB" to "English (UK)",
+                        "pt-BR" to "Português (Brasil)",
+                        "pt-PT" to "Português (Portugal)",
+                        "fr" to "Français",
+                        "de" to "Deutsch",
+                        "it" to "Italiano",
+                        "ru" to "Русский",
+                        "zh" to "中文",
+                        "ko" to "한국어",
+                        "ja" to "日本語",
+                        "pl" to "Polski",
+                        "nl" to "Nederlands",
+                        "tr" to "Türkçe",
+                        "id" to "Bahasa Indonesia",
+                        "uk" to "Українська",
+                        "sv" to "Svenska",
+                        "da" to "Dansk",
+                        "fi" to "Suomi",
+                        "el" to "Ελληνικά",
+                        "cs" to "Čeština",
+                        "ro" to "Română",
+                        "hu" to "Magyar",
+                        "bg" to "Български",
+                        "nb" to "Norsk bokmål",
+                        "ar" to "العربية",
+                    ),
+                    title = stringResource(AYMR.strings.pref_manga_translation_target),
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = translationPreferences.provider(),
+                    entries = persistentMapOf(
+                        MangaTranslationPreferences.Provider.GOOGLE to
+                            stringResource(AYMR.strings.manga_translation_provider_google),
+                        MangaTranslationPreferences.Provider.DEEPL to
+                            stringResource(AYMR.strings.manga_translation_provider_deepl),
+                        MangaTranslationPreferences.Provider.LLM_OPENAI to
+                            stringResource(AYMR.strings.manga_translation_provider_llm_openai),
+                        MangaTranslationPreferences.Provider.LLM_ANTHROPIC to
+                            stringResource(AYMR.strings.manga_translation_provider_llm_anthropic),
+                    ),
+                    title = stringResource(AYMR.strings.pref_manga_translation_provider),
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = translationPreferences.deeplApiKey(),
+                    title = stringResource(AYMR.strings.pref_manga_translation_deepl_key),
+                    subtitle = stringResource(AYMR.strings.pref_manga_translation_deepl_key_summary),
+                    enabled = isDeepl,
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = translationPreferences.llmBaseUrl(),
+                    title = stringResource(AYMR.strings.pref_manga_translation_llm_base_url),
+                    enabled = isLlm,
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = translationPreferences.llmApiKey(),
+                    title = stringResource(AYMR.strings.pref_manga_translation_llm_api_key),
+                    enabled = isLlm,
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = translationPreferences.llmModel(),
+                    title = stringResource(AYMR.strings.pref_manga_translation_llm_model),
+                    enabled = isLlm,
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.llmSendImage(),
+                    title = stringResource(AYMR.strings.pref_manga_translation_llm_send_image),
+                    subtitle = stringResource(AYMR.strings.pref_manga_translation_llm_send_image_summary),
+                    enabled = isLlm,
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.bubblesOnly(),
+                    title = stringResource(AYMR.strings.pref_manga_translation_bubbles_only),
+                    subtitle = stringResource(AYMR.strings.pref_manga_translation_bubbles_only_summary),
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = translationPreferences.font(),
+                    entries = persistentMapOf(
+                        MangaTranslationPreferences.TranslationFont.BALSAMIQ to "Balsamiq Sans",
+                        MangaTranslationPreferences.TranslationFont.COMIC_NEUE to "Comic Neue",
+                        MangaTranslationPreferences.TranslationFont.SYSTEM to
+                            stringResource(AYMR.strings.manga_translation_font_system),
+                    ),
+                    title = stringResource(AYMR.strings.pref_manga_translation_font),
                 ),
             ),
         )

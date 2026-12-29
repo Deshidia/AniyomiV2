@@ -12,7 +12,9 @@ import androidx.core.view.updateMargins
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import eu.kanade.tachiyomi.databinding.ReaderErrorBinding
 import eu.kanade.tachiyomi.source.model.Page
+import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.translation.PageTranslator
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
@@ -20,6 +22,7 @@ import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import logcat.LogPriority
@@ -77,12 +80,23 @@ class WebtoonPageHolder(
      */
     private var loadJob: Job? = null
 
+    /**
+     * Job that watches the page translation state to show or hide the translated overlay (a
+     * port of the extension's "Ver original / Ver traducción").
+     */
+    private var translationJob: Job? = null
+
+    /** Whether the original image is animated: animated pages are never translated. */
+    private var isAnimatedImage = false
+
     init {
         refreshLayoutParams()
 
         frame.onImageLoaded = { onImageDecoded() }
         frame.onImageLoadError = { setError() }
         frame.onScaleChanged = { viewer.activity.hideMenu() }
+
+        translationJob = scope.launch { watchTranslation() }
     }
 
     /**
@@ -92,6 +106,10 @@ class WebtoonPageHolder(
         this.page = page
         loadJob?.cancel()
         loadJob = scope.launch { loadPageAndProcessStatus() }
+        // Restart the watcher so it re-evaluates immediately for the new page: StateFlows
+        // re-emit their current value to new collectors.
+        translationJob?.cancel()
+        translationJob = scope.launch { watchTranslation() }
         refreshLayoutParams()
     }
 
@@ -193,6 +211,7 @@ class WebtoonPageHolder(
                 Pair(source, isAnimated)
             }
             withUIContext {
+                isAnimatedImage = isAnimated
                 frame.setImage(
                     source,
                     isAnimated,
@@ -203,12 +222,50 @@ class WebtoonPageHolder(
                     ),
                 )
                 removeErrorLayout()
+                // The original image is on screen: show the translation right away if it is done.
+                refreshTranslationOverlay()
             }
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e)
             withUIContext {
                 setError()
             }
+        }
+    }
+
+    /**
+     * Shows or hides the translated overlay of this page. The original image below is never
+     * reloaded, so toggling is instant and keeps the exact zoom and position, and the overlay
+     * survives any reload or scroll of the page.
+     */
+    private fun refreshTranslationOverlay() {
+        val viewModel = viewer.activity.viewModel
+        val enabled = viewModel.pageTranslationEnabled.value
+        val showOriginal = viewModel.pageTranslationShowOriginal.value
+        val state = page?.let { viewModel.pageTranslationState.value[PageTranslator.pageId(it)] }
+        val translatedBitmap = if (enabled && !isAnimatedImage && page !is InsertPage &&
+            !viewer.config.dualPageSplit && !viewer.config.dualPageRotateToFit && !showOriginal
+        ) {
+            state?.bitmap
+        } else {
+            null
+        }
+        val contentBounds = if (translatedBitmap != null && viewer.config.imageCropBorders) {
+            state?.contentBounds
+        } else {
+            null
+        }
+        frame.setTranslationOverlay(translatedBitmap, contentBounds)
+    }
+
+    private suspend fun watchTranslation() {
+        val viewModel = viewer.activity.viewModel
+        combine(
+            viewModel.pageTranslationState,
+            viewModel.pageTranslationShowOriginal,
+            viewModel.pageTranslationEnabled,
+        ) { _, _, _ -> true }.collectLatest {
+            refreshTranslationOverlay()
         }
     }
 

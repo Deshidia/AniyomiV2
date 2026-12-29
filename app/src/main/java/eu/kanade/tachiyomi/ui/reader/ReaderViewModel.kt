@@ -34,6 +34,8 @@ import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
+import eu.kanade.tachiyomi.ui.reader.translation.PageTranslationState
+import eu.kanade.tachiyomi.ui.reader.translation.PageTranslator
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.util.chapter.filterDownloadedChapters
 import eu.kanade.tachiyomi.util.chapter.removeDuplicates
@@ -46,7 +48,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -107,6 +112,19 @@ class ReaderViewModel @JvmOverloads constructor(
 
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
+
+    private val pageTranslator = PageTranslator()
+
+    /** Translation state of every processed page, keyed by [PageTranslator.pageId]. */
+    val pageTranslationState: StateFlow<Map<Long, PageTranslationState>> = pageTranslator.state
+
+    /** Whether the translation mode (a persisted setting) is currently on. */
+    val pageTranslationEnabled: StateFlow<Boolean> = pageTranslator.preferences.enabled()
+        .changes()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, pageTranslator.preferences.enabled().get())
+
+    /** When true the reader shows the original pages even where a translation exists. */
+    val pageTranslationShowOriginal: StateFlow<Boolean> = pageTranslator.showOriginal
 
     private val eventChannel = Channel<Event>()
     val eventFlow = eventChannel.receiveAsFlow()
@@ -250,6 +268,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 downloadManager.addDownloadsToStartOfQueue(listOf(it))
             }
         }
+        pageTranslator.dispose()
     }
 
     /**
@@ -456,7 +475,30 @@ class ReaderViewModel @JvmOverloads constructor(
             downloadNextChapters()
         }
 
+        // Queue the visible page and the next ones for translation when the mode is on.
+        pageTranslator.onPageSelected(page)
+
         eventChannel.trySend(Event.PageChanged)
+    }
+
+    /** Turns the page translation mode on or off and starts with the visible page. */
+    fun togglePageTranslation(): Boolean {
+        val enabled = pageTranslator.toggleEnabled()
+        if (enabled) {
+            requestTranslationOfVisiblePage()
+        } else {
+            pageTranslator.clear()
+        }
+        return enabled
+    }
+
+    /** Alternates every translated page between the original and the translation. */
+    fun togglePageTranslationOriginal(): Boolean = pageTranslator.toggleShowOriginal()
+
+    private fun requestTranslationOfVisiblePage() {
+        val pages = state.value.currentChapter?.pages ?: return
+        val index = (state.value.currentPage - 1).coerceAtLeast(0)
+        pages.getOrNull(index)?.let { pageTranslator.onPageSelected(it) }
     }
 
     private fun downloadNextChapters() {

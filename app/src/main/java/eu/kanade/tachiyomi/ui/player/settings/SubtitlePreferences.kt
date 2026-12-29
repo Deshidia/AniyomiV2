@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import eu.kanade.tachiyomi.ui.player.controls.components.panels.SubtitlesBorderStyle
+import eu.kanade.tachiyomi.ui.player.utils.GeminiSubtitleGenerator
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.preference.getEnum
 import java.util.Locale
@@ -61,6 +63,15 @@ class SubtitlePreferences(
         Locale.getDefault().language.ifBlank { "en" },
     )
     fun translationShowOriginal() = preferenceStore.getBoolean("pref_translation_show_original", false)
+
+    // AI subtitles generated from the audio (transcription + translation to Spanish) with Gemini
+
+    fun geminiSubtitles() = preferenceStore.getBoolean("pref_gemini_subtitles", false)
+
+    // Private so it is never included in backups
+    fun geminiApiKey() = preferenceStore.getString(Preference.privateKey("pref_gemini_api_key"), "")
+
+    fun geminiModel() = preferenceStore.getString("pref_gemini_model", GeminiSubtitleGenerator.DEFAULT_MODEL)
 }
 
 enum class SubtitleJustification(

@@ -600,6 +600,7 @@ fun PlayerControls(
             selectedAudio = selectedAudio,
             onAddAudio = viewModel::addAudio,
             onSelectAudio = viewModel::selectAudio,
+            onExportVideo = viewModel::exportVideoWithSubtitles,
 
             isLoadingHosters = isLoadingHosters,
 

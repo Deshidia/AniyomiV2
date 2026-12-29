@@ -1,7 +1,11 @@
 package eu.kanade.tachiyomi.ui.reader.viewer
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
@@ -68,6 +72,13 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     private var config: Config? = null
 
+    /** Overlay that draws the translated bitmap aligned with the current page image. */
+    private var translationOverlay: TranslationOverlayView? = null
+
+    private val overlaySrcRect = Rect()
+    private val overlayDestRect = RectF()
+    private val overlayPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
     var onImageLoaded: (() -> Unit)? = null
     var onImageLoadError: (() -> Unit)? = null
     var onScaleChanged: ((newScale: Float) -> Unit)? = null
@@ -82,6 +93,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     open fun onImageLoaded() {
         onImageLoaded?.invoke()
         background = pageBackground
+        translationOverlay?.invalidate()
     }
 
     @CallSuper
@@ -188,6 +200,22 @@ open class ReaderPageImageView @JvmOverloads constructor(
             is AppCompatImageView -> it.dispose()
         }
         it.isVisible = false
+        translationOverlay?.update(null, null)
+    }
+
+    /**
+     * Shows the translated page [bitmap] over the current image, aligned to it, without
+     * reloading anything: the zoom and the position are preserved and the switch is instant.
+     * [contentBounds] is the non-margin region of [bitmap], used when the reader displays a
+     * border-cropped image.
+     */
+    fun setTranslationOverlay(bitmap: Bitmap?, contentBounds: IntArray? = null) {
+        val overlay = translationOverlay ?: TranslationOverlayView(context).also {
+            translationOverlay = it
+            val index = pageView?.let { page -> indexOfChild(page) + 1 } ?: 0
+            addView(it, index, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        overlay.update(bitmap, contentBounds)
     }
 
     /**
@@ -261,16 +289,18 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 object : SubsamplingScaleImageView.OnStateChangedListener {
                     override fun onScaleChanged(newScale: Float, origin: Int) {
                         this@ReaderPageImageView.onScaleChanged(newScale)
+                        translationOverlay?.invalidate()
                     }
 
                     override fun onCenterChanged(newCenter: PointF?, origin: Int) {
-                        // Not used
+                        translationOverlay?.invalidate()
                     }
                 },
             )
             setOnClickListener { this@ReaderPageImageView.onViewClicked() }
         }
-        addView(pageView, MATCH_PARENT, MATCH_PARENT)
+        // Always below any progress or error indicator added by the holder.
+        addView(pageView, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
     private fun SubsamplingScaleImageView.setupZoom(config: Config?) {
@@ -385,7 +415,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
                 }
             }
         }
-        addView(pageView, MATCH_PARENT, MATCH_PARENT)
+        addView(pageView, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
     private fun setAnimatedImage(
@@ -436,6 +466,66 @@ open class ReaderPageImageView @JvmOverloads constructor(
         LEFT,
         CENTER,
         RIGHT,
+    }
+
+    /**
+     * Draws the translated bitmap exactly where the page image is drawn: it maps the source
+     * rect of the [SubsamplingScaleImageView] (scale + center) to this view on every redraw,
+     * so it stays glued to the page while panning, zooming or animating.
+     */
+    private inner class TranslationOverlayView(context: Context) : View(context) {
+
+        private var bitmap: Bitmap? = null
+        private var contentBounds: IntArray? = null
+
+        init {
+            isClickable = false
+            isFocusable = false
+        }
+
+        fun update(value: Bitmap?, bounds: IntArray?) {
+            if (bitmap === value && contentBounds === bounds) return
+            bitmap = value
+            contentBounds = bounds
+            if (value != null) {
+                // Short fade-in: the original page stays right below, so the transition is smooth.
+                alpha = 0f
+                animate().alpha(1f).setDuration(140).start()
+            }
+            invalidate()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // Match the page image view: in webtoon it decides its own aspect-based height and a
+            // plain MATCH_PARENT child would measure zero there.
+            val page = pageView
+            if (page == null) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            } else {
+                setMeasuredDimension(page.measuredWidth, page.measuredHeight)
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val bmp = bitmap ?: return
+            val view = pageView as? SubsamplingScaleImageView ?: return
+            val scale = view.scale
+            val center = view.center ?: return
+            val sWidth = view.sWidth
+            val sHeight = view.sHeight
+            if (scale <= 0f || sWidth <= 0 || sHeight <= 0) return
+
+            val left = width / 2f - center.x * scale
+            val top = height / 2f - center.y * scale
+            overlayDestRect.set(left, top, left + sWidth * scale, top + sHeight * scale)
+            val bounds = contentBounds
+            if (bounds != null && bounds.size >= 4) {
+                overlaySrcRect.set(bounds[0], bounds[1], bounds[2], bounds[3])
+            } else {
+                overlaySrcRect.set(0, 0, bmp.width, bmp.height)
+            }
+            canvas.drawBitmap(bmp, overlaySrcRect, overlayDestRect, overlayPaint)
+        }
     }
 }
 
