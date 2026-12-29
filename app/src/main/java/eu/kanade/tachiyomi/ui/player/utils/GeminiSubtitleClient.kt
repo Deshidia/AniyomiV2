@@ -79,6 +79,11 @@ class GeminiSubtitleClient {
         val episodeName: String?,
         /** Last lines already translated just before this slice, to keep names and sentences coherent. */
         val previousLines: List<String>,
+        /**
+         * Instructions for the model, as the user wrote them in the settings. May contain the placeholders of
+         * [buildPrompt]. Empty means [DEFAULT_PROMPT].
+         */
+        val prompt: String = "",
     )
 
     /**
@@ -184,42 +189,77 @@ class GeminiSubtitleClient {
         private const val MAX_OUTPUT_TOKENS = 32_768
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
+        // Placeholders that [buildPrompt] fills in with the data of every clip. Keep them in sync with the
+        // description shown in the settings (pref_gemini_prompt_info).
+        private const val CLIP_SECONDS = "{clip_seconds}"
+        private const val CONTEXT = "{context}"
+        private const val ANIME_TITLE = "{anime_title}"
+        private const val EPISODE_NAME = "{episode_name}"
+        private const val PREVIOUS_LINES = "{previous_lines}"
+        private val PLACEHOLDER = Regex("""\{[a-z_]+}""")
+
+        /**
+         * The built-in prompt. The user can replace it from the settings; both use the placeholders above,
+         * which [buildPrompt] replaces with the data of every clip.
+         */
+        internal val DEFAULT_PROMPT: String = buildString {
+            append("You are a professional subtitler. The attached audio is a short clip (about ")
+            append(CLIP_SECONDS)
+            append(" seconds) from a video")
+            append(CONTEXT)
+            append(".\n")
+            append("Listen to the dialogue and write subtitles in natural, concise SPANISH in a single step: ")
+            append("transcribe and translate at once, and output ONLY the Spanish text, never the original ")
+            append("language transcript.\n\n")
+            append("Rules:\n")
+            append("- One subtitle per sentence or phrase, at most two lines and about 80 characters in total. ")
+            append("Split long sentences into several subtitles.\n")
+            append("- \"start\" and \"end\" are timestamps relative to the beginning of THIS clip (which ")
+            append("starts at 00:00), formatted MM:SS.s, for example 00:07.4. Start exactly when the speech ")
+            append("begins and end when it ends.\n")
+            append("- Ignore silence, background music, sound effects and sung lyrics. Never invent ")
+            append("dialogue. If nobody speaks, return an empty list.\n")
+            append("- Keep character names consistent, in their usual romanized form, and keep Japanese ")
+            append("honorifics (-san, -kun, -chan, -senpai...) when they are used.\n")
+            append("- Do not add speaker labels, notes or descriptions of sounds.\n")
+            append(PREVIOUS_LINES)
+        }
+
+        /**
+         * The instructions for a clip: the prompt chosen by the user (or [DEFAULT_PROMPT]) with the
+         * placeholders replaced. `{context}` expands to ` (anime: "...", episode: "...")` (nothing when
+         * unknown) and `{previous_lines}` to the last subtitles before the clip (nothing for the first one).
+         */
         internal fun buildPrompt(request: Request): String {
+            val animeTitle = request.animeTitle.orEmpty()
+            val episodeName = request.episodeName.orEmpty()
+
             val context = buildList {
-                request.animeTitle?.takeIf { it.isNotBlank() }?.let { add("anime: \"$it\"") }
-                request.episodeName?.takeIf { it.isNotBlank() }?.let { add("episode: \"$it\"") }
-            }.joinToString(", ")
+                if (animeTitle.isNotBlank()) add("anime: \"$animeTitle\"")
+                if (episodeName.isNotBlank()) add("episode: \"$episodeName\"")
+            }.joinToString(", ").let { if (it.isEmpty()) "" else " ($it)" }
 
-            val previous = request.previousLines
-                .takeIf { it.isNotEmpty() }
-                ?.joinToString("\n") { "- $it" }
-
-            return buildString {
-                append("You are a professional subtitler. The attached audio is a short clip (about ")
-                append(request.clipSeconds)
-                append(" seconds) from a video")
-                if (context.isNotEmpty()) append(" ($context)")
-                append(".\n")
-                append("Listen to the dialogue and write subtitles in natural, concise SPANISH in a single step: ")
-                append("transcribe and translate at once, and output ONLY the Spanish text, never the original ")
-                append("language transcript.\n\n")
-                append("Rules:\n")
-                append("- One subtitle per sentence or phrase, at most two lines and about 80 characters in total. ")
-                append("Split long sentences into several subtitles.\n")
-                append("- \"start\" and \"end\" are timestamps relative to the beginning of THIS clip (which ")
-                append("starts at 00:00), formatted MM:SS.s, for example 00:07.4. Start exactly when the speech ")
-                append("begins and end when it ends.\n")
-                append("- Ignore silence, background music, sound effects and sung lyrics. Never invent ")
-                append("dialogue. If nobody speaks, return an empty list.\n")
-                append("- Keep character names consistent, in their usual romanized form, and keep Japanese ")
-                append("honorifics (-san, -kun, -chan, -senpai...) when they are used.\n")
-                append("- Do not add speaker labels, notes or descriptions of sounds.\n")
-                if (previous != null) {
+            val previousLines = request.previousLines
+            val previous = if (previousLines.isEmpty()) {
+                ""
+            } else {
+                buildString {
                     append("\nFor context only (do NOT repeat them), the last subtitles before this clip were:\n")
-                    append(previous)
-                    append('\n')
+                    previousLines.forEach { append("- ").append(it).append('\n') }
                 }
             }
+
+            val values = mapOf(
+                CLIP_SECONDS to request.clipSeconds.toString(),
+                CONTEXT to context,
+                ANIME_TITLE to animeTitle,
+                EPISODE_NAME to episodeName,
+                PREVIOUS_LINES to previous,
+            )
+            // One pass over the template, so text coming from the titles or the previous lines is never
+            // treated as a placeholder; unknown ones are left as they are
+            val template = request.prompt.ifBlank { DEFAULT_PROMPT }
+            return PLACEHOLDER.replace(template) { match -> values[match.value] ?: match.value }
         }
 
         internal fun responseSchema(): JsonObject = buildJsonObject {

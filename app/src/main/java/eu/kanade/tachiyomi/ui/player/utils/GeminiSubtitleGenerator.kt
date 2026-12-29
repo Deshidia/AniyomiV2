@@ -29,13 +29,15 @@ class GeminiSubtitleGenerator(
 ) {
 
     class Session(
-        /** Identifies the episode (+ audio track + model) in the on-disk cache. */
+        /** Identifies the episode (+ audio track + model + prompt) in the on-disk cache. */
         val cacheKey: String,
         val source: AudioSource,
         val apiKey: String,
         val model: String,
         val animeTitle: String?,
         val episodeName: String?,
+        /** Instructions for Gemini; empty means the built-in default. */
+        val prompt: String = "",
     )
 
     sealed interface Failure {
@@ -177,6 +179,7 @@ class GeminiSubtitleGenerator(
                 } else {
                     emptyList()
                 },
+                prompt = session.prompt,
             )
             val raw = requestWithRetries(request)
             return SubtitleCues.normalize(raw, startSeconds * 1000L)

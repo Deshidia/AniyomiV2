@@ -168,8 +168,10 @@ internal fun PreferenceItem(
                 EditTextPreferenceWidget(
                     title = item.title,
                     subtitle = item.subtitle,
+                    dialogSubtitle = item.dialogSubtitle,
                     icon = item.icon,
-                    value = values,
+                    // While empty the dialog starts from the default text (if any); clearing it keeps it empty
+                    value = values.ifBlank { item.defaultText.orEmpty() },
                     onConfirm = {
                         val accepted = item.onValueChanged(it)
                         if (accepted) item.preference.set(it)

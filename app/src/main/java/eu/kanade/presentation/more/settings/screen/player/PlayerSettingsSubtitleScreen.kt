@@ -7,8 +7,10 @@ import androidx.compose.runtime.remember
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
+import eu.kanade.tachiyomi.ui.player.utils.GeminiSubtitleClient
 import eu.kanade.tachiyomi.ui.player.utils.SubtitleTranslator
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentMap
 import tachiyomi.i18n.aniyomi.AYMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -128,34 +130,59 @@ object PlayerSettingsSubtitleScreen : SearchableSettings {
     private fun getGeminiGroup(subtitlePreferences: SubtitlePreferences): Preference.PreferenceGroup {
         // Never show the key itself in the list, only whether there is one
         val apiKey by subtitlePreferences.geminiApiKey().collectAsState()
+        val prompt by subtitlePreferences.geminiPrompt().collectAsState()
+
+        val items = mutableListOf<Preference.PreferenceItem<out Any>>(
+            Preference.PreferenceItem.SwitchPreference(
+                preference = subtitlePreferences.geminiSubtitles(),
+                title = stringResource(AYMR.strings.pref_gemini_subtitles),
+                subtitle = stringResource(AYMR.strings.pref_gemini_subtitles_summary),
+            ),
+            Preference.PreferenceItem.EditTextInfoPreference(
+                preference = subtitlePreferences.geminiApiKey(),
+                dialogSubtitle = stringResource(AYMR.strings.pref_gemini_api_key_info),
+                title = stringResource(AYMR.strings.pref_gemini_api_key),
+                subtitle = stringResource(
+                    if (apiKey.isBlank()) {
+                        AYMR.strings.pref_gemini_api_key_not_set
+                    } else {
+                        AYMR.strings.pref_gemini_api_key_set
+                    },
+                ),
+            ),
+            Preference.PreferenceItem.EditTextInfoPreference(
+                preference = subtitlePreferences.geminiModel(),
+                dialogSubtitle = stringResource(AYMR.strings.pref_gemini_model_info),
+                title = stringResource(AYMR.strings.pref_gemini_model),
+                validate = { it.isNotBlank() },
+            ),
+            // While the preference is empty the dialog starts from the default prompt
+            Preference.PreferenceItem.MultiLineEditTextPreference(
+                preference = subtitlePreferences.geminiPrompt(),
+                dialogSubtitle = stringResource(AYMR.strings.pref_gemini_prompt_info),
+                title = stringResource(AYMR.strings.pref_gemini_prompt),
+                subtitle = stringResource(
+                    if (prompt.isBlank()) {
+                        AYMR.strings.pref_gemini_prompt_default
+                    } else {
+                        AYMR.strings.pref_gemini_prompt_custom
+                    },
+                ),
+                canBeBlank = true,
+                defaultText = GeminiSubtitleClient.DEFAULT_PROMPT,
+            ),
+        )
+        // Only useful while a custom prompt is in use
+        if (prompt.isNotBlank()) {
+            items += Preference.PreferenceItem.TextPreference(
+                title = stringResource(AYMR.strings.pref_gemini_prompt_reset),
+                onClick = { subtitlePreferences.geminiPrompt().set("") },
+            )
+        }
 
         return Preference.PreferenceGroup(
             title = stringResource(AYMR.strings.pref_category_gemini_subtitles),
-            preferenceItems = persistentListOf(
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = subtitlePreferences.geminiSubtitles(),
-                    title = stringResource(AYMR.strings.pref_gemini_subtitles),
-                    subtitle = stringResource(AYMR.strings.pref_gemini_subtitles_summary),
-                ),
-                Preference.PreferenceItem.EditTextInfoPreference(
-                    preference = subtitlePreferences.geminiApiKey(),
-                    dialogSubtitle = stringResource(AYMR.strings.pref_gemini_api_key_info),
-                    title = stringResource(AYMR.strings.pref_gemini_api_key),
-                    subtitle = stringResource(
-                        if (apiKey.isBlank()) {
-                            AYMR.strings.pref_gemini_api_key_not_set
-                        } else {
-                            AYMR.strings.pref_gemini_api_key_set
-                        },
-                    ),
-                ),
-                Preference.PreferenceItem.EditTextInfoPreference(
-                    preference = subtitlePreferences.geminiModel(),
-                    dialogSubtitle = stringResource(AYMR.strings.pref_gemini_model_info),
-                    title = stringResource(AYMR.strings.pref_gemini_model),
-                    validate = { it.isNotBlank() },
-                ),
-            ),
+            preferenceItems = items.toPersistentList(),
         )
     }
 }

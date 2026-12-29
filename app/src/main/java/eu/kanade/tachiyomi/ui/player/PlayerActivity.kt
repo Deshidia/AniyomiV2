@@ -1318,6 +1318,7 @@ class PlayerActivity : BaseActivity() {
         setupChapters()
         setupTracks()
         viewModel.refreshSubtitleVisibility()
+        viewModel.onFileLoadedForGemini()
 
         // aniSkip stuff
         viewModel.waitingSkipIntro = playerPreferences.waitingTimeIntroSkip().get()

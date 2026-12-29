@@ -72,6 +72,12 @@ class SubtitlePreferences(
     fun geminiApiKey() = preferenceStore.getString(Preference.privateKey("pref_gemini_api_key"), "")
 
     fun geminiModel() = preferenceStore.getString("pref_gemini_model", GeminiSubtitleGenerator.DEFAULT_MODEL)
+
+    /**
+     * Instructions sent to Gemini with every clip. Empty means the built-in default
+     * (GeminiSubtitleClient.DEFAULT_PROMPT).
+     */
+    fun geminiPrompt() = preferenceStore.getString("pref_gemini_prompt", "")
 }
 
 enum class SubtitleJustification(

@@ -35,6 +35,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.net.toUri
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -81,7 +82,9 @@ import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
 import eu.kanade.tachiyomi.ui.player.utils.AniSkipApi
+import eu.kanade.tachiyomi.ui.player.utils.AudioSource
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils.Companion.getStringRes
+import eu.kanade.tachiyomi.ui.player.utils.GeminiSubtitleGenerator
 import eu.kanade.tachiyomi.ui.player.utils.SubtitleTranslator
 import eu.kanade.tachiyomi.ui.player.utils.SubtitleVideoExporter
 import eu.kanade.tachiyomi.ui.player.utils.TrackSelect
@@ -515,8 +518,221 @@ class PlayerViewModel @JvmOverloads constructor(
         const val TRANSLATION_DEBOUNCE_MILLIS = 220L
     }
 
+    // ====== Gemini audio subtitles ======
+
+    private val geminiGenerator by lazy { GeminiSubtitleGenerator(activity.applicationContext) }
+    private var geminiJob: Job? = null
+
+    // Bumped every time the generator is (re)started so that late callbacks of an old run are ignored
+    @Volatile
+    private var geminiGeneration = 0
+
+    // True once mpv has loaded the current file: the audio can't be read before that
+    private var isMediaLoaded = false
+    private var geminiSrtPath: String? = null
+
+    /**
+     * (Re)starts the generation of Spanish subtitles from the audio whenever the settings, the prompt,
+     * the audio track or the loaded video change.
+     */
+    private fun setupGeminiSubtitles() {
+        combine(
+            subtitlePreferences.geminiSubtitles().changes(),
+            subtitlePreferences.geminiApiKey().changes(),
+            subtitlePreferences.geminiModel().changes(),
+            subtitlePreferences.geminiPrompt().changes(),
+            selectedAudio,
+        ) { _, _, _, _, _ -> }
+            .onEach { restartGeminiSubtitles() }
+            .launchIn(viewModelScope)
+    }
+
+    /** Called by the activity once mpv finished loading a file. */
+    fun onFileLoadedForGemini() {
+        viewModelScope.launch {
+            isMediaLoaded = true
+            restartGeminiSubtitles()
+        }
+    }
+
+    /** Called right before a different video is loaded, the generated subtitles belong to the old one. */
+    private fun cancelGeminiSubtitles() {
+        isMediaLoaded = false
+        geminiGeneration++
+        geminiJob?.cancel()
+        geminiJob = null
+        geminiSrtPath = null
+    }
+
+    private fun restartGeminiSubtitles() {
+        geminiGeneration++
+        val generation = geminiGeneration
+        geminiJob?.cancel()
+        geminiJob = null
+
+        if (!isMediaLoaded) return
+
+        if (!subtitlePreferences.geminiSubtitles().get()) {
+            removeGeminiTrack()
+            return
+        }
+
+        val apiKey = subtitlePreferences.geminiApiKey().get().trim()
+        if (apiKey.isEmpty()) {
+            activity.showToast(activity.stringResource(AYMR.strings.toast_gemini_missing_key))
+            return
+        }
+        val model = subtitlePreferences.geminiModel().get().trim().ifEmpty { GeminiSubtitleGenerator.DEFAULT_MODEL }
+        val prompt = subtitlePreferences.geminiPrompt().get()
+
+        geminiJob = viewModelScope.launchIO {
+            // mpv may still be picking the audio track right after the file is loaded
+            delay(1500)
+            val session = buildGeminiSession(apiKey, model, prompt)
+            if (session == null) {
+                activity.showToast(activity.stringResource(AYMR.strings.toast_gemini_no_audio))
+                return@launchIO
+            }
+            activity.showToast(activity.stringResource(AYMR.strings.toast_gemini_started))
+
+            geminiGenerator.run(
+                session = session,
+                position = { pos.value },
+                duration = { duration.value },
+                listener = object : GeminiSubtitleGenerator.Listener {
+                    override fun onSubtitlesUpdated(srt: File) {
+                        if (generation == geminiGeneration) showGeminiTrack(srt)
+                    }
+
+                    override fun onFailure(failure: GeminiSubtitleGenerator.Failure) {
+                        if (generation != geminiGeneration) return
+                        val message = when (failure) {
+                            GeminiSubtitleGenerator.Failure.InvalidKey ->
+                                activity.stringResource(AYMR.strings.toast_gemini_invalid_key)
+                            is GeminiSubtitleGenerator.Failure.ModelUnavailable ->
+                                activity.stringResource(AYMR.strings.toast_gemini_model_error, failure.message)
+                            GeminiSubtitleGenerator.Failure.NoAudio ->
+                                activity.stringResource(AYMR.strings.toast_gemini_no_audio)
+                            is GeminiSubtitleGenerator.Failure.Other ->
+                                activity.stringResource(AYMR.strings.toast_gemini_failed, failure.message)
+                        }
+                        activity.showToast(message)
+                    }
+                },
+            )
+        }
+    }
+
+    /**
+     * Works out where ffmpeg can read the audio that is being played from: the selected audio track of the
+     * file mpv opened (or the external audio track, if that is the one in use).
+     */
+    private fun buildGeminiSession(apiKey: String, model: String, prompt: String): GeminiSubtitleGenerator.Session? {
+        val video = currentVideo.value
+        val anime = currentAnime.value
+        val episode = currentEpisode.value
+
+        val externalAudio = MPVLib.getPropertyString("current-tracks/audio/external-filename")
+            ?.takeIf { it.isNotBlank() }
+        val audioIndex = if (externalAudio == null) MPVLib.getPropertyInt("current-tracks/audio/ff-index") else null
+        val streamMap = if (audioIndex != null) "0:$audioIndex" else "0:a:0"
+        val audioId = if (externalAudio != null) {
+            "ext:" + MPVLib.getPropertyString("current-tracks/audio/lang").orEmpty()
+        } else {
+            "int:$audioIndex"
+        }
+
+        // Prefer what mpv really opened (it knows the torrent server / http server URLs), but never an fd://
+        val openedByMpv = MPVLib.getPropertyString("stream-open-filename")
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val url = externalAudio ?: openedByMpv ?: video?.videoUrl ?: return null
+        val uri = url.toUri()
+
+        val isHttp = uri.scheme == "http" || uri.scheme == "https"
+        val headers = if (isHttp) {
+            (video?.headers ?: (currentSource.value as? AnimeHttpSource)?.headers)
+                ?.map { it.first to it.second }
+                .orEmpty()
+        } else {
+            emptyList()
+        }
+
+        val source = AudioSource(
+            input = when (uri.scheme) {
+                "content" -> null
+                "file" -> uri.path
+                else -> url
+            },
+            contentUri = uri.takeIf { it.scheme == "content" },
+            headers = headers,
+            inputArgs = if (externalAudio == null) video?.ffmpegStreamArgs.orEmpty() else emptyList(),
+            streamMap = streamMap,
+        )
+
+        return GeminiSubtitleGenerator.Session(
+            cacheKey = GeminiSubtitleGenerator.cacheKey(
+                anime?.id,
+                episode?.id,
+                audioId,
+                model,
+                // Subtitles made with another prompt (another language, for example) can't be reused
+                prompt.takeIf { it.isNotBlank() },
+                // Only when the episode isn't known (external player intents) fall back to the URL
+                if (anime == null || episode == null) video?.videoUrl else null,
+            ),
+            source = source,
+            apiKey = apiKey,
+            model = model,
+            animeTitle = anime?.title,
+            episodeName = episode?.name,
+            prompt = prompt,
+        )
+    }
+
+    /** Adds the generated `.srt` as a subtitle track the first time, and reloads it when it grows. */
+    private fun showGeminiTrack(srt: File) {
+        if (activity.player.isExiting) return
+        val path = srt.absolutePath
+        // A different file means the audio track changed: drop the subtitles of the previous one
+        if (geminiSrtPath != null && geminiSrtPath != path) removeGeminiTrack()
+        geminiSrtPath = path
+        val trackId = findExternalSubtitleId(path)
+        if (trackId == null) {
+            MPVLib.command(
+                arrayOf(
+                    "sub-add",
+                    path,
+                    "select",
+                    activity.stringResource(AYMR.strings.gemini_subtitles_track_title),
+                    "es",
+                ),
+            )
+        } else {
+            MPVLib.command(arrayOf("sub-reload", trackId.toString()))
+        }
+    }
+
+    private fun removeGeminiTrack() {
+        val path = geminiSrtPath ?: return
+        geminiSrtPath = null
+        if (activity.player.isExiting) return
+        findExternalSubtitleId(path)?.let { MPVLib.command(arrayOf("sub-remove", it.toString())) }
+    }
+
+    private fun findExternalSubtitleId(path: String): Int? {
+        val count = MPVLib.getPropertyInt("track-list/count") ?: return null
+        for (i in 0 until count) {
+            if (MPVLib.getPropertyString("track-list/$i/type") != "sub") continue
+            if (MPVLib.getPropertyString("track-list/$i/external-filename") == path) {
+                return MPVLib.getPropertyInt("track-list/$i/id")
+            }
+        }
+        return null
+    }
+
     init {
         setupSubtitleTranslation()
+        setupGeminiSubtitles()
 
         viewModelScope.launchIO {
             try {
@@ -1713,6 +1929,7 @@ class PlayerViewModel @JvmOverloads constructor(
             loadThumbnails(resolvedVideo, source)
         }
 
+        cancelGeminiSubtitles()
         activity.setVideo(resolvedVideo)
         return true
     }

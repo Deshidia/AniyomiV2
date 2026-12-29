@@ -176,6 +176,11 @@
     <string name="pref_gemini_api_key_info">Create a key in Google AI Studio (aistudio.google.com/apikey). It is stored only on this device. Gemini 4 Argon requires a paid (billing enabled) project</string>
     <string name="pref_gemini_model">Gemini model</string>
     <string name="pref_gemini_model_info">Model ID used to transcribe and translate. The default is the newest model (gemini-4-argon). Use gemini-3.8-flash for a faster and cheaper option</string>
+    <string name="pref_gemini_prompt">Prompt for Gemini</string>
+    <string name="pref_gemini_prompt_default">Default prompt</string>
+    <string name="pref_gemini_prompt_custom">Custom prompt</string>
+    <string name="pref_gemini_prompt_info">Instructions sent to Gemini along with the audio. Leave it empty to use the default prompt. Replaced on every request: {clip_seconds} (length of the clip), {context} (anime and episode), {anime_title}, {episode_name} and {previous_lines} (last subtitles before this clip)</string>
+    <string name="pref_gemini_prompt_reset">Restore the default prompt</string>
     <string name="gemini_subtitles_track_title">Gemini (ES)</string>
     <string name="toast_gemini_missing_key">Set your Gemini API key in Settings > Player > Subtitles</string>
     <string name="toast_gemini_started">Generating Spanish subtitles with Gemini…</string>

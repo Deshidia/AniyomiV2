@@ -101,6 +101,35 @@
     <string name="pref_player_subtitle_whitelist_info">Lista blanca de subtítulos. Si se define una lista blanca, se utilizará el primer subtítulo que contenga una palabra de la lista blanca. Los valores múltiples pueden delimitarse con una coma.</string>
     <string name="pref_player_subtitle_blacklist">Lista negra</string>
     <string name="pref_player_subtitle_blacklist_info">Lista negra de subtítulos. Si se define una lista negra, se filtrarán todos los subtítulos que contengan una palabra de la lista negra. Los valores múltiples pueden delimitarse con una coma.</string>
+    <!-- Ajustes del reproductor - Traducción de subtítulos -->
+    <string name="pref_category_subtitle_translation">Traducción de subtítulos</string>
+    <string name="pref_translate_subtitles">Traducir subtítulos en tiempo real</string>
+    <string name="pref_translate_subtitles_summary">Traduce la línea de subtítulo actual con Google Translate mientras ves el vídeo. Necesita conexión a internet y solo funciona con subtítulos de texto</string>
+    <string name="pref_translation_language">Traducir los subtítulos a</string>
+    <string name="pref_translation_show_original">Mostrar también los subtítulos originales</string>
+    <string name="pref_translation_show_original_summary">Muestra la traducción encima de la línea original</string>
+    <!-- Ajustes del reproductor - Subtítulos con IA (Gemini) -->
+    <string name="pref_category_gemini_subtitles">Subtítulos con IA (Gemini)</string>
+    <string name="pref_gemini_subtitles">Generar subtítulos a partir del audio con Gemini</string>
+    <string name="pref_gemini_subtitles_summary">Transcribe y traduce el audio del episodio al español con Google Gemini y lo añade como pista de subtítulos. Necesita una clave API y conexión a internet. El audio se envía a Google</string>
+    <string name="pref_gemini_api_key">Clave API de Gemini</string>
+    <string name="pref_gemini_api_key_set">Configurada</string>
+    <string name="pref_gemini_api_key_not_set">Sin configurar. Consíguela en aistudio.google.com/apikey</string>
+    <string name="pref_gemini_api_key_info">Crea una clave en Google AI Studio (aistudio.google.com/apikey). Se guarda solo en este dispositivo. Gemini 4 Argon requiere un proyecto de pago (con facturación activada)</string>
+    <string name="pref_gemini_model">Modelo de Gemini</string>
+    <string name="pref_gemini_model_info">ID del modelo que se usa para transcribir y traducir. El predeterminado es el más reciente (gemini-4-argon). Usa gemini-3.8-flash como opción más rápida y económica</string>
+    <string name="pref_gemini_prompt">Prompt de Gemini</string>
+    <string name="pref_gemini_prompt_default">Prompt predeterminado</string>
+    <string name="pref_gemini_prompt_custom">Prompt personalizado</string>
+    <string name="pref_gemini_prompt_info">Instrucciones que se envían a Gemini junto con el audio. Déjalo vacío para usar el predeterminado. En cada petición se sustituyen: {clip_seconds} (duración del fragmento), {context} (anime y episodio), {anime_title}, {episode_name} y {previous_lines} (últimos subtítulos antes de este fragmento)</string>
+    <string name="pref_gemini_prompt_reset">Restaurar el prompt predeterminado</string>
+    <string name="gemini_subtitles_track_title">Gemini (ES)</string>
+    <string name="toast_gemini_missing_key">Configura tu clave API de Gemini en Ajustes › Reproductor › Subtítulos</string>
+    <string name="toast_gemini_started">Generando subtítulos en español con Gemini…</string>
+    <string name="toast_gemini_invalid_key">Gemini rechazó la clave API</string>
+    <string name="toast_gemini_model_error">Modelo de Gemini no disponible: %s</string>
+    <string name="toast_gemini_no_audio">No se pudo extraer el audio de este vídeo</string>
+    <string name="toast_gemini_failed">Error en los subtítulos de Gemini: %s</string>
     <string name="pref_player_audio">Audio</string>
     <string name="pref_player_audio_summary">Idiomas preferidos, corrección de tono, canales de audio</string>
     <string name="pref_player_audio_lang">Idiomas preferidos</string>

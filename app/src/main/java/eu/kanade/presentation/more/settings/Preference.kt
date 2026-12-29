@@ -151,6 +151,10 @@ sealed class Preference {
 
         /**
          * A [PreferenceItem] that shows a multi-line EditText in the dialog.
+         *
+         * [dialogSubtitle] is shown in the dialog under the title. While the preference is empty, the dialog
+         * starts from [defaultText] instead, so the user can see and tweak the default; clearing the text goes
+         * back to the empty value.
          */
         data class MultiLineEditTextPreference(
             val preference: PreferenceData<String>,
@@ -160,6 +164,8 @@ sealed class Preference {
             override val icon: ImageVector? = null,
             override val enabled: Boolean = true,
             override val onValueChanged: suspend (value: String) -> Boolean = { true },
+            val dialogSubtitle: String? = null,
+            val defaultText: String? = null,
         ) : PreferenceItem<String>()
 
         /**
