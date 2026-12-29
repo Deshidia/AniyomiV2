@@ -81,6 +81,7 @@ import eu.kanade.tachiyomi.ui.player.settings.GesturePreferences
 import eu.kanade.tachiyomi.ui.player.settings.PlayerPreferences
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils
 import eu.kanade.tachiyomi.ui.player.utils.ChapterUtils.Companion.getStringRes
+import eu.kanade.tachiyomi.ui.player.utils.SubtitleVideoExporter
 import eu.kanade.tachiyomi.util.system.powerManager
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
@@ -260,6 +261,15 @@ class PlayerActivity : BaseActivity() {
                     }
                     is PlayerViewModel.Event.SetArtResult -> {
                         onSetAsArtResult(event.result, event.artType)
+                    }
+                    is PlayerViewModel.Event.VideoExported -> {
+                        onVideoExported(event.uri)
+                    }
+                    is PlayerViewModel.Event.VideoExportError -> {
+                        onVideoExportError(event.error)
+                    }
+                    PlayerViewModel.Event.VideoExportRequiresNewerAndroid -> {
+                        toast(AYMR.strings.video_export_requires_newer_android)
                     }
                 }
             }
@@ -1253,6 +1263,28 @@ class PlayerActivity : BaseActivity() {
         }
     }
 
+    private fun onVideoExported(uri: Uri?) {
+        toast(AYMR.strings.video_export_done)
+    }
+
+    private fun onVideoExportError(error: Throwable?) {
+        when (error) {
+            is SubtitleVideoExporter.NoSubtitleTrackException ->
+                toast(AYMR.strings.video_export_no_subtitles)
+
+            is SubtitleVideoExporter.ImageSubtitleException ->
+                toast(AYMR.strings.video_export_image_subtitles)
+
+            is SubtitleVideoExporter.UnsupportedVideoException ->
+                toast(AYMR.strings.video_export_unsupported_video)
+
+            else -> {
+                logcat(LogPriority.ERROR, error ?: Exception("Video export failed"))
+                toast(AYMR.strings.video_export_error)
+            }
+        }
+    }
+
     /**
      * Called from the presenter when a screenshot is set as art or fails.
      * It shows a different message depending on the [result].
@@ -1285,6 +1317,7 @@ class PlayerActivity : BaseActivity() {
         setupPlayerOrientation()
         setupChapters()
         setupTracks()
+        viewModel.refreshSubtitleVisibility()
 
         // aniSkip stuff
         viewModel.waitingSkipIntro = playerPreferences.waitingTimeIntroSkip().get()
