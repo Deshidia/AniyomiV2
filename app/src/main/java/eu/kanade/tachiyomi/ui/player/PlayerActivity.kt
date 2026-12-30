@@ -263,7 +263,7 @@ class PlayerActivity : BaseActivity() {
                         onSetAsArtResult(event.result, event.artType)
                     }
                     is PlayerViewModel.Event.VideoExported -> {
-                        onVideoExported(event.uri)
+                        onVideoExported(event.uri, event.mode)
                     }
                     is PlayerViewModel.Event.VideoExportError -> {
                         onVideoExportError(event.error)
@@ -1263,8 +1263,14 @@ class PlayerActivity : BaseActivity() {
         }
     }
 
-    private fun onVideoExported(uri: Uri?) {
-        toast(AYMR.strings.video_export_done)
+    private fun onVideoExported(uri: Uri?, mode: SubtitleVideoExporter.SaveMode) {
+        toast(
+            when (mode) {
+                SubtitleVideoExporter.SaveMode.BURNED_IN -> AYMR.strings.video_export_done
+                SubtitleVideoExporter.SaveMode.SELECTABLE_TRACK -> AYMR.strings.video_export_done_soft
+                SubtitleVideoExporter.SaveMode.MKV_TRACK -> AYMR.strings.video_export_done_mkv
+            },
+        )
     }
 
     private fun onVideoExportError(error: Throwable?) {
@@ -1277,6 +1283,9 @@ class PlayerActivity : BaseActivity() {
 
             is SubtitleVideoExporter.UnsupportedVideoException ->
                 toast(AYMR.strings.video_export_unsupported_video)
+
+            is SubtitleVideoExporter.NoAudioTrackException ->
+                toast(AYMR.strings.video_export_no_audio)
 
             else -> {
                 logcat(LogPriority.ERROR, error ?: Exception("Video export failed"))
@@ -1317,8 +1326,14 @@ class PlayerActivity : BaseActivity() {
         setupPlayerOrientation()
         setupChapters()
         setupTracks()
-        viewModel.refreshSubtitleVisibility()
-        viewModel.onFileLoadedForGemini()
+        // The subtitle features must never break playback: if anything goes wrong here the
+        // video keeps playing, only the subtitles are lost.
+        try {
+            viewModel.refreshSubtitleVisibility()
+            viewModel.onFileLoadedForGemini()
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e) { "Subtitle setup failed after the file was loaded" }
+        }
 
         // aniSkip stuff
         viewModel.waitingSkipIntro = playerPreferences.waitingTimeIntroSkip().get()

@@ -20,6 +20,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import uy.kohesive.injekt.injectLazy
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -37,19 +38,39 @@ sealed class GeminiException(message: String, cause: Throwable? = null) : Except
     /** Network problems or 5xx. Worth retrying. */
     class Transient(message: String, cause: Throwable? = null) : GeminiException(message, cause)
 
-    /** The request was rejected for another reason. [thinkingRejected] lets the caller retry without it. */
-    class BadRequest(message: String, val thinkingRejected: Boolean = false) : GeminiException(message)
-
     /** The service answered, but not with something we can read. */
     class InvalidResponse(message: String) : GeminiException(message)
+
+    /**
+     * The request was rejected for another reason. [thinkingRejected] and [schemaRejected] let the
+     * caller retry without those options; [audioRejected] means the model didn't take the audio
+     * format of this request (the caller can retry with WAV).
+     */
+    class BadRequest(
+        message: String,
+        val thinkingRejected: Boolean = false,
+        val schemaRejected: Boolean = false,
+        val audioRejected: Boolean = false,
+    ) : GeminiException(message)
+
+    /** The model refused the compressed (M4A) audio; sending the same clip as WAV usually works. */
+    class AudioFormatRejected(message: String) : GeminiException(message)
 }
 
 /**
- * Sends a slice of audio to Gemini and gets back the dialogue already translated to Spanish, with timestamps,
- * in a single request (transcription and translation are done by the model in one step).
+ * Sends a slice of audio to Gemini and gets back the dialogue with timestamps, in a single request.
  *
- * Uses the Interactions API (`POST /v1beta/interactions`), which is the one recommended for the Gemini 4 / 3.x
- * models. Requests are sent with `store = false` so the audio isn't kept on Google's servers.
+ * Two pipelines live here, both through the Interactions API (`POST /v1beta/interactions`, the one
+ * recommended for the Gemini 4 / 3.x models, with `store = false` so the audio isn't kept on Google's
+ * servers):
+ *
+ *  - **Translating models** (gemini-4-argon, gemini-3.8-flash, gemini-4-live-translate...) transcribe
+ *    and translate to Spanish in one step. That is what [DEFAULT_PROMPT] asks for.
+ *  - **Transcription-only models** (gemini-transcribe-1...) can't translate; they get
+ *    [buildTranscriptionPrompt] and the app translates their transcript afterwards (Google Translate).
+ *
+ * Answers that ignore the requested JSON shape (or plain text from any model) are still used: the text
+ * is split into sentences and spread over the length of the clip, which is better than nothing.
  */
 class GeminiSubtitleClient {
 
@@ -73,17 +94,21 @@ class GeminiSubtitleClient {
         val apiKey: String,
         val model: String,
         val audio: File,
+        /** Mime type of [audio]: `audio/mp4` (compressed) or `audio/wav`. */
+        val audioMime: String = "audio/mp4",
         /** Real length of [audio], in seconds (the model is told so it can bound its timestamps). */
         val clipSeconds: Int,
         val animeTitle: String?,
         val episodeName: String?,
-        /** Last lines already translated just before this slice, to keep names and sentences coherent. */
+        /** Last lines already generated just before this slice, to keep names and sentences coherent. */
         val previousLines: List<String>,
         /**
-         * Instructions for the model, as the user wrote them in the settings. May contain the placeholders of
-         * [buildPrompt]. Empty means [DEFAULT_PROMPT].
+         * Instructions for the model, as the user wrote them in the settings. May contain the placeholders
+         * of [buildPrompt]. Empty means the built-in prompt of the pipeline.
          */
         val prompt: String = "",
+        /** True for transcription-only models: transcribe, but never translate. */
+        val transcriptionOnly: Boolean = false,
     )
 
     /**
@@ -92,17 +117,25 @@ class GeminiSubtitleClient {
      */
     suspend fun transcribeAndTranslate(request: Request): List<RawCue> {
         val audioBase64 = Base64.encodeToString(request.audio.readBytes(), Base64.NO_WRAP)
-        val prompt = buildPrompt(request)
-
-        val responseBody = try {
-            post(request, audioBase64, prompt, useThinkingLevel = true)
-        } catch (e: GeminiException.BadRequest) {
-            // Older models don't accept `thinking_level`: try again without it
-            if (!e.thinkingRejected) throw e
-            post(request, audioBase64, prompt, useThinkingLevel = false)
+        val prompt = if (request.transcriptionOnly) {
+            buildTranscriptionPrompt(request)
+        } else {
+            buildPrompt(request)
         }
 
-        return parseCues(responseBody, json)
+        // Models that don't know `thinking_level` or `response_format` say so with HTTP 400: asking
+        // again without the offending option takes care of them.
+        val responseBody = try {
+            post(request, audioBase64, prompt, useThinkingLevel = true, useSchema = true)
+        } catch (e: GeminiException.BadRequest) {
+            when {
+                e.thinkingRejected -> post(request, audioBase64, prompt, useThinkingLevel = false, useSchema = true)
+                e.schemaRejected -> post(request, audioBase64, prompt, useThinkingLevel = false, useSchema = false)
+                else -> throw e
+            }
+        }
+
+        return parseCues(responseBody, json, request.clipSeconds)
     }
 
     private suspend fun post(
@@ -110,6 +143,7 @@ class GeminiSubtitleClient {
         audioBase64: String,
         prompt: String,
         useThinkingLevel: Boolean,
+        useSchema: Boolean,
     ): String {
         val body = buildJsonObject {
             put("model", request.model)
@@ -125,11 +159,11 @@ class GeminiSubtitleClient {
                     buildJsonObject {
                         put("type", "audio")
                         put("data", audioBase64)
-                        put("mime_type", "audio/wav")
+                        put("mime_type", request.audioMime)
                     },
                 )
             }
-            put("response_format", responseSchema())
+            if (useSchema) put("response_format", responseSchema())
             // `temperature`, `top_p` and `top_k` are deprecated on the current models, so they are not sent.
             putJsonObject("generation_config") {
                 if (useThinkingLevel) put("thinking_level", "low")
@@ -161,11 +195,11 @@ class GeminiSubtitleClient {
                 throw GeminiException.Transient(e.message ?: "Network error", e)
             }
             if (it.isSuccessful) return text
-            throw mapError(it.code, text, it.header("Retry-After")?.toLongOrNull()?.times(1000))
+            throw mapError(it.code, text, it.header("Retry-After")?.toLongOrNull()?.times(1000), request.audioMime)
         }
     }
 
-    private fun mapError(code: Int, body: String, retryAfterMs: Long?): GeminiException {
+    private fun mapError(code: Int, body: String, retryAfterMs: Long?, audioMime: String): GeminiException {
         val message = extractErrorMessage(body, json) ?: "HTTP $code"
         val lower = message.lowercase()
         val keyProblem = code == 401 ||
@@ -178,7 +212,24 @@ class GeminiSubtitleClient {
                 GeminiException.ModelUnavailable(message)
             code == 429 -> GeminiException.RateLimited(message, retryAfterMs)
             code == 403 -> GeminiException.ModelUnavailable(message)
-            code == 400 -> GeminiException.BadRequest(message, thinkingRejected = lower.contains("thinking"))
+            code == 400 -> {
+                val thinkingRejected = lower.contains("thinking")
+                val schemaRejected = !thinkingRejected &&
+                    (lower.contains("response_format") || lower.contains("schema") || lower.contains("structured"))
+                // The compressed audio isn't taken by every model: WAV is the format they all accept
+                val audioRejected = !thinkingRejected && !schemaRejected &&
+                    audioMime != "audio/wav" &&
+                    (lower.contains("mime") || lower.contains("audio") || lower.contains("codec") ||
+                        lower.contains("media type"))
+                when {
+                    audioRejected -> GeminiException.AudioFormatRejected(message)
+                    else -> GeminiException.BadRequest(
+                        message,
+                        thinkingRejected = thinkingRejected,
+                        schemaRejected = schemaRejected,
+                    )
+                }
+            }
             code == 408 || code >= 500 -> GeminiException.Transient(message)
             else -> GeminiException.BadRequest(message)
         }
@@ -196,11 +247,17 @@ class GeminiSubtitleClient {
         private const val ANIME_TITLE = "{anime_title}"
         private const val EPISODE_NAME = "{episode_name}"
         private const val PREVIOUS_LINES = "{previous_lines}"
-        private val PLACEHOLDER = Regex("""\{[a-z_]+}""")
 
         /**
-         * The built-in prompt. The user can replace it from the settings; both use the placeholders above,
-         * which [buildPrompt] replaces with the data of every clip.
+         * Version of this feature. It shows up next to the group title in Ajustes > Reproductor >
+         * Subtítulos, so it is easy to check which build is really running on the device.
+         */
+        internal const val FEATURE_VERSION = "4.6"
+
+        /**
+         * The built-in prompt for models that transcribe and translate in one step. The user can replace
+         * it from the settings; both use the placeholders above, which [buildPrompt] replaces with the
+         * data of every clip.
          */
         internal val DEFAULT_PROMPT: String = buildString {
             append("You are a professional subtitler. The attached audio is a short clip (about ")
@@ -226,11 +283,45 @@ class GeminiSubtitleClient {
         }
 
         /**
-         * The instructions for a clip: the prompt chosen by the user (or [DEFAULT_PROMPT]) with the
-         * placeholders replaced. `{context}` expands to ` (anime: "...", episode: "...")` (nothing when
-         * unknown) and `{previous_lines}` to the last subtitles before the clip (nothing for the first one).
+         * The built-in prompt for transcription-only models (gemini-transcribe-1): they get the same
+         * rules and timestamps, but are explicitly told NOT to translate; the app does that step with
+         * Google Translate afterwards.
          */
-        internal fun buildPrompt(request: Request): String {
+        internal val TRANSCRIPTION_PROMPT: String = buildString {
+            append("You are a professional transcriber. The attached audio is a short clip (about ")
+            append(CLIP_SECONDS)
+            append(" seconds) from a video")
+            append(CONTEXT)
+            append(".\n")
+            append("Transcribe ALL the spoken dialogue in the clip, in its ORIGINAL language. Do NOT ")
+            append("translate it, and do not write it in any other language than the one being spoken.\n\n")
+            append("Rules:\n")
+            append("- One subtitle per sentence or phrase, at most two lines and about 80 characters in total. ")
+            append("Split long sentences into several subtitles.\n")
+            append("- \"start\" and \"end\" are timestamps relative to the beginning of THIS clip (which ")
+            append("starts at 00:00), formatted MM:SS.s, for example 00:07.4. Start exactly when the speech ")
+            append("begins and end when it ends.\n")
+            append("- Ignore silence, background music, sound effects and sung lyrics. Never invent ")
+            append("dialogue. If nobody speaks, return an empty list.\n")
+            append("- Keep character names consistent, in their usual romanized form, and keep Japanese ")
+            append("honorifics (-san, -kun, -chan, -senpai...) when they are used.\n")
+            append("- Do not add speaker labels, notes or descriptions of sounds.\n")
+            append(PREVIOUS_LINES)
+        }
+
+        /**
+         * The instructions for a clip: the prompt chosen by the user (or the built-in one of the
+         * pipeline) with the placeholders replaced. `{context}` expands to ` (anime: "...", episode:
+         * "...")` (nothing when unknown) and `{previous_lines}` to the last subtitles before the clip
+         * (nothing for the first one).
+         */
+        internal fun buildPrompt(request: Request): String =
+            buildPrompt(request.prompt.ifBlank { DEFAULT_PROMPT }, request)
+
+        internal fun buildTranscriptionPrompt(request: Request): String =
+            buildPrompt(request.prompt.ifBlank { TRANSCRIPTION_PROMPT }, request)
+
+        private fun buildPrompt(template: String, request: Request): String {
             val animeTitle = request.animeTitle.orEmpty()
             val episodeName = request.episodeName.orEmpty()
 
@@ -258,8 +349,40 @@ class GeminiSubtitleClient {
             )
             // One pass over the template, so text coming from the titles or the previous lines is never
             // treated as a placeholder; unknown ones are left as they are
-            val template = request.prompt.ifBlank { DEFAULT_PROMPT }
-            return PLACEHOLDER.replace(template) { match -> values[match.value] ?: match.value }
+            return replacePlaceholders(template, values)
+        }
+
+        /**
+         * Replaces `{placeholder}` tokens with their values, by hand and without any Regex. A regex
+         * compiled while this class loaded kept crashing the app on Android (its ICU engine rejects
+         * patterns that desktop Java accepts, and a failure in a class initializer takes the whole
+         * settings screen down); with this there is no pattern left that any engine could reject.
+         * Only `{lowercase_underscore}` tokens are touched, unknown ones are left as they are, and
+         * what a placeholder expands to is never scanned again.
+         */
+        private fun replacePlaceholders(template: String, values: Map<String, String>): String {
+            if (!template.contains('{')) return template
+            val result = StringBuilder(template.length)
+            var i = 0
+            while (i < template.length) {
+                val open = template.indexOf('{', i)
+                if (open < 0) {
+                    result.append(template, i, template.length)
+                    break
+                }
+                result.append(template, i, open)
+                val close = template.indexOf('}', open + 1)
+                val name = if (close > open + 1) template.substring(open + 1, close) else ""
+                if (name.isNotEmpty() && name.all { it in 'a'..'z' || it == '_' }) {
+                    val token = template.substring(open, close + 1)
+                    result.append(values[token] ?: token)
+                    i = close + 1
+                } else {
+                    result.append('{')
+                    i = open + 1
+                }
+            }
+            return result.toString()
         }
 
         internal fun responseSchema(): JsonObject = buildJsonObject {
@@ -301,8 +424,11 @@ class GeminiSubtitleClient {
          * The text produced by the model lives in the `model_output` steps. A few other shapes are accepted
          * (`output_text`, the pre-2026 `outputs` list and `generateContent`'s `candidates`) so a change on
          * the service side doesn't break the feature.
+         *
+         * Models that answer with plain text (no JSON at all) don't fail: the text is split into sentences
+         * and spread over the length of the clip, so subtitles still show up.
          */
-        internal fun parseCues(responseBody: String, json: Json): List<RawCue> {
+        internal fun parseCues(responseBody: String, json: Json, clipSeconds: Int): List<RawCue> {
             val root = try {
                 json.parseToJsonElement(responseBody)
             } catch (e: Exception) {
@@ -316,7 +442,8 @@ class GeminiSubtitleClient {
             val element = try {
                 json.parseToJsonElement(payload)
             } catch (e: Exception) {
-                throw GeminiException.InvalidResponse("The model did not return valid JSON")
+                // Not JSON: a plain transcript (or plain translated dialogue). Spread it over the clip.
+                return plainTextCues(payload, clipSeconds)
             }
 
             // Expected: {"segments": [...]}. A bare array is accepted too.
@@ -325,15 +452,86 @@ class GeminiSubtitleClient {
                 is JsonObject -> element["segments"] as? JsonArray
                     ?: element.values.firstNotNullOfOrNull { it as? JsonArray }
                 else -> null
-            } ?: throw GeminiException.InvalidResponse("The JSON has no segments")
+            }
 
-            return segments.mapNotNull { item ->
+            val cues = segments?.mapNotNull { item ->
                 val obj = item as? JsonObject ?: return@mapNotNull null
                 val start = (obj["start"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                 val end = (obj["end"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val line = (obj["text"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                 RawCue(start, end, line)
+            }.orEmpty()
+
+            // A JSON answer without any readable cue is treated as a plain transcript too
+            return if (cues.isEmpty() && payload.isNotBlank()) plainTextCues(payload, clipSeconds) else cues
+        }
+
+        /**
+         * Turns a transcript without timestamps into cues: sentences in order, each one lasting a share
+         * of the clip proportional to its length. Times are `MM:SS.s`, what [SubtitleCues.parseTimestamp]
+         * reads back.
+         */
+        internal fun plainTextCues(text: String, clipSeconds: Int): List<RawCue> {
+            val sentences = splitSentences(text)
+                .map { it.trim() }
+                .filter { it.length >= 2 }
+            if (sentences.isEmpty()) {
+                throw GeminiException.InvalidResponse("The model did not return any dialogue")
             }
+
+            val totalMillis = clipSeconds * 1000.0
+            val totalChars = sentences.sumOf { it.length }.coerceAtLeast(1)
+            var at = 0.0
+            return sentences.map { sentence ->
+                val duration = totalMillis * sentence.length / totalChars
+                val cue = RawCue(plainTimestamp(at), plainTimestamp(at + duration), sentence)
+                at += duration
+                cue
+            }
+        }
+
+        /**
+         * Splits a transcript without timestamps into sentences: at every newline and at the run of
+         * whitespace that follows sentence-ending punctuation; the separators between sentences are
+         * swallowed. Hand-written instead of a regex so that this file keeps zero patterns that
+         * Android's ICU engine could reject.
+         */
+        private fun splitSentences(text: String): List<String> {
+            val parts = mutableListOf<String>()
+            val current = StringBuilder()
+            var i = 0
+            while (i < text.length) {
+                val ch = text[i]
+                if (ch == '\n') {
+                    if (current.isNotEmpty()) {
+                        parts.add(current.toString())
+                        current.setLength(0)
+                    }
+                } else if (
+                    ch.isWhitespace() &&
+                    current.isNotEmpty() &&
+                    isSentenceEnd(current[current.length - 1])
+                ) {
+                    parts.add(current.toString())
+                    current.setLength(0)
+                    while (i < text.length && text[i].isWhitespace()) i++
+                    continue
+                } else {
+                    current.append(ch)
+                }
+                i++
+            }
+            if (current.isNotEmpty()) parts.add(current.toString())
+            return parts
+        }
+
+        private fun isSentenceEnd(ch: Char): Boolean =
+            ch == '.' || ch == '!' || ch == '?' || ch == '…' || ch == '。' || ch == '！' || ch == '？'
+
+        /** `MM:SS.s`, the format the prompts ask for. */
+        private fun plainTimestamp(millis: Double): String {
+            val seconds = (millis / 1000.0).coerceAtLeast(0.0)
+            return String.format(Locale.ROOT, "%02d:%04.1f", (seconds / 60).toInt(), seconds % 60)
         }
 
         private fun extractModelText(root: JsonElement): String? {

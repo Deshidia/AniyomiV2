@@ -31,8 +31,18 @@ data class AudioSource(
     val streamMap: String,
 )
 
+/**
+ * The container the chunk is written to: [M4A] (compressed, ~8x faster to upload) or [WAV] (the
+ * format every model accepts). Both are 16 kHz mono, which is what speech models resample to
+ * anyway.
+ */
+enum class AudioFormat(val extension: String, val mime: String) {
+    M4A("m4a", "audio/mp4"),
+    WAV("wav", "audio/wav"),
+}
+
 sealed interface AudioChunkResult {
-    /** The WAV was written and contains audio. */
+    /** The audio file was written and contains audio. */
     data object Ready : AudioChunkResult
 
     /** ffmpeg worked but there is (almost) no audio at that position, e.g. after the end of the video. */
@@ -43,10 +53,10 @@ sealed interface AudioChunkResult {
 }
 
 /**
- * Cuts a few seconds of audio out of the video and converts them to 16 kHz mono 16-bit WAV, which is
- * what speech models want (Gemini downsamples everything to that anyway, so nothing is lost and requests
- * stay small). Uses ffmpeg-kit, which the downloader already ships, so it works with HLS, MKV, MP4, local
- * files and every other input ffmpeg understands.
+ * Cuts a few seconds of audio out of the video and converts them to 16 kHz mono, ready for a speech
+ * model: a small AAC ([AudioFormat.M4A]) by default, or PCM WAV for the models that don't take
+ * compressed audio. Uses ffmpeg-kit, which the downloader already ships, so it works with HLS,
+ * MKV, MP4, local files and every other input ffmpeg understands.
  */
 class AudioChunkExtractor(private val context: Context) {
 
@@ -55,6 +65,7 @@ class AudioChunkExtractor(private val context: Context) {
         startSeconds: Int,
         durationSeconds: Int,
         output: File,
+        format: AudioFormat = AudioFormat.M4A,
     ): AudioChunkResult {
         output.parentFile?.mkdirs()
         output.delete()
@@ -96,10 +107,24 @@ class AudioChunkExtractor(private val context: Context) {
             add("1")
             add("-ar")
             add("16000")
-            add("-c:a")
-            add("pcm_s16le")
-            add("-f")
-            add("wav")
+            when (format) {
+                AudioFormat.M4A -> {
+                    // Compressed: a minute of speech is ~250 KB instead of the ~2 MB of a WAV,
+                    // so the request leaves the phone much sooner
+                    add("-c:a")
+                    add("aac")
+                    add("-b:a")
+                    add("32k")
+                    add("-f")
+                    add("ipod")
+                }
+                AudioFormat.WAV -> {
+                    add("-c:a")
+                    add("pcm_s16le")
+                    add("-f")
+                    add("wav")
+                }
+            }
             add(output.absolutePath)
         }.toTypedArray()
 
@@ -114,7 +139,13 @@ class AudioChunkExtractor(private val context: Context) {
             return AudioChunkResult.Failed(message, noAudioStream = noStream)
         }
 
-        return if (output.exists() && output.length() >= MIN_WAV_BYTES) {
+        val minimumBytes = when (format) {
+            // 0.5 s of 16 kHz mono 16-bit audio
+            AudioFormat.WAV -> 16_000L
+            // 0.5 s of 32 kbps AAC plus the container headers
+            AudioFormat.M4A -> 4_000L
+        }
+        return if (output.exists() && output.length() >= minimumBytes) {
             AudioChunkResult.Ready
         } else {
             output.delete()
@@ -147,9 +178,6 @@ class AudioChunkExtractor(private val context: Context) {
     }
 
     companion object {
-        // 0.5 s of 16 kHz mono 16-bit audio
-        private const val MIN_WAV_BYTES = 16_000L
-
         private const val EXTRACTION_TIMEOUT_MS = 2 * 60 * 1000L
     }
 }

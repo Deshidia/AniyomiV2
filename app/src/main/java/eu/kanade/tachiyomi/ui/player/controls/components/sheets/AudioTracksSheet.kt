@@ -61,7 +61,7 @@ fun AudioTracksSheet(
     modifier: Modifier = Modifier,
 ) {
     val subtitlePreferences = remember { Injekt.get<SubtitlePreferences>() }
-    val translationEnabled by subtitlePreferences.translateSubtitles().collectAsState()
+    val geminiEnabled by subtitlePreferences.geminiSubtitles().collectAsState()
 
     GenericTracksSheet(
         tracks = tracks,
@@ -70,14 +70,24 @@ fun AudioTracksSheet(
             TrackSheetTitle(
                 title = stringResource(AYMR.strings.pref_player_audio),
                 actions = {
-                    // Real-time translation, one tap away, no need to leave the player for it
+                    // This button generates the subtitles from the audio of the video (Gemini), it is
+                    // NOT the real-time translation of an existing subtitle track (that one lives in
+                    // Settings > Player > Subtitles and only applies to videos without Spanish subs).
                     IconButton(
-                        onClick = { subtitlePreferences.translateSubtitles().set(!translationEnabled) },
+                        onClick = {
+                            val enable = !geminiEnabled
+                            subtitlePreferences.geminiSubtitles().set(enable)
+                            if (enable) {
+                                // Only the generated subtitles should be on screen: the real-time
+                                // translation overlay would draw a second line on top of them.
+                                subtitlePreferences.translateSubtitles().set(false)
+                            }
+                        },
                     ) {
                         Icon(
                             imageVector = Icons.Default.Translate,
                             contentDescription = stringResource(AYMR.strings.player_sheets_audio_translation),
-                            tint = if (translationEnabled) {
+                            tint = if (geminiEnabled) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant

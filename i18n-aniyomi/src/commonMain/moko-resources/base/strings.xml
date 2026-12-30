@@ -175,7 +175,14 @@
     <string name="pref_gemini_api_key_not_set">Not set. Get one at aistudio.google.com/apikey</string>
     <string name="pref_gemini_api_key_info">Create a key in Google AI Studio (aistudio.google.com/apikey). It is stored only on this device. Gemini 4 Argon requires a paid (billing enabled) project</string>
     <string name="pref_gemini_model">Gemini model</string>
-    <string name="pref_gemini_model_info">Model ID used to transcribe and translate. The default is the newest model (gemini-4-argon). Use gemini-3.8-flash for a faster and cheaper option</string>
+    <string name="pref_gemini_model_info">Model ID used to transcribe and translate. The default is the newest model (gemini-4-argon); gemini-3.8-flash is a faster and cheaper option. Transcription-only models (gemini-transcribe-1) also work: their text is translated automatically with Google Translate. Live models (gemini-4-live-translate) may refuse batch audio: put a normal model after them in the backup list</string>
+    <string name="pref_gemini_backup_api_key">Backup API key</string>
+    <string name="pref_gemini_backup_api_key_set">Configured</string>
+    <string name="pref_gemini_backup_api_key_not_set">Not set (optional)</string>
+    <string name="pref_gemini_backup_api_key_info">Second key used automatically when the main one is rejected, its model is not available or the rate limit is hit. Leave it empty to disable it</string>
+    <string name="pref_gemini_backup_model">Backup models</string>
+    <string name="pref_gemini_backup_model_info">One or more models, separated by commas, used in order when the main one fails or runs out of quota. Example: gemini-3.8-flash, gemini-transcribe-1. Leave it empty to use the main model with the backup key</string>
+    <string name="pref_gemini_backup_models_set">%d backup models</string>
     <string name="pref_gemini_prompt">Prompt for Gemini</string>
     <string name="pref_gemini_prompt_default">Default prompt</string>
     <string name="pref_gemini_prompt_custom">Custom prompt</string>
@@ -361,12 +368,16 @@
     <string name="player_sheets_filters_warning">Some filters may not work on your current video driver</string>
     <!-- Sheets - Audio tracks -->
     <string name="player_sheets_add_ext_audio">Add external audio tracks</string>
-    <string name="player_sheets_audio_translation">Translate subtitles</string>
-    <string name="player_sheets_export_video">Save video with subtitles (MP4)</string>
+    <string name="player_sheets_audio_translation">Subtitles from the audio (Gemini)</string>
+    <string name="translation_disabled_spanish_subs">This video already has Spanish subtitles: they will be used instead of the translation</string>
+    <string name="player_sheets_export_video">Save video with subtitles</string>
     <string name="video_export_channel_name">Video export</string>
     <string name="video_export_translating">Translating subtitles… (%1$d/%2$d)</string>
     <string name="video_export_encoding">Encoding video…</string>
     <string name="video_export_done">Video saved to Downloads</string>
+    <string name="video_export_done_soft">Video saved to Downloads (subtitles as a selectable track, plus an .srt file)</string>
+    <string name="video_export_done_mkv">Video saved to Downloads as MKV, with the subtitles as a track</string>
+    <string name="video_export_no_audio">The export has no audio track</string>
     <string name="video_export_error">Could not export the video</string>
     <string name="video_export_no_subtitles">No subtitle track selected</string>
     <string name="video_export_image_subtitles">Image subtitles can\'t be burned in</string>

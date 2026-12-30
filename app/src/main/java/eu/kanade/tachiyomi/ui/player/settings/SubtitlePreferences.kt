@@ -73,6 +73,15 @@ class SubtitlePreferences(
 
     fun geminiModel() = preferenceStore.getString("pref_gemini_model", GeminiSubtitleGenerator.DEFAULT_MODEL)
 
+    // Key and models used when the main ones are rejected (invalid key, model not available, rate limit).
+    // Both optional: the models field takes one or several IDs separated by commas; an empty value means
+    // "the same model as the main key".
+
+    // Private so it is never included in backups
+    fun geminiBackupApiKey() = preferenceStore.getString(Preference.privateKey("pref_gemini_backup_api_key"), "")
+
+    fun geminiBackupModel() = preferenceStore.getString("pref_gemini_backup_model", "")
+
     /**
      * Instructions sent to Gemini with every clip. Empty means the built-in default
      * (GeminiSubtitleClient.DEFAULT_PROMPT).

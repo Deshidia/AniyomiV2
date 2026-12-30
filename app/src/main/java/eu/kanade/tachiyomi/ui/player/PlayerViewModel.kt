@@ -350,6 +350,13 @@ class PlayerViewModel @JvmOverloads constructor(
     private var isOriginalSubtitleHidden = false
 
     /**
+     * Whether the current video ships a Spanish (es-ES / es-419) subtitle track. Real-time translation
+     * is only used when it doesn't: with a Spanish track available there is nothing to translate.
+     */
+    @Volatile
+    private var hasSpanishSubtitles = false
+
+    /**
      * Id of the last subtitle line we asked to translate. A translation is only applied when its id
      * is still the current one, so a slow answer can never overwrite a newer line (that was the
      * cause of seeing two different subtitles during the same audio).
@@ -370,12 +377,15 @@ class PlayerViewModel @JvmOverloads constructor(
             subtitlePreferences.translationShowOriginal().changes(),
         ) { enabled, _, showOriginal -> enabled to showOriginal }
             .onEach { (enabled, showOriginal) ->
-                setOriginalSubtitleHidden(enabled && !showOriginal)
+                // A video that already has Spanish subtitles is never translated: the original
+                // track stays visible instead of leaving the screen without subtitles.
+                val translating = enabled && !hasSpanishSubtitles
+                setOriginalSubtitleHidden(translating && !showOriginal)
                 translationJob?.cancel()
                 _translatedSubtitle.update { "" }
                 // Forget the last request so the current line is translated again after a toggle
                 lastRequestedText = ""
-                if (enabled) translateSubtitle(currentSubtitleText)
+                if (translating) translateSubtitle(currentSubtitleText)
             }
             .launchIn(viewModelScope)
     }
@@ -394,7 +404,8 @@ class PlayerViewModel @JvmOverloads constructor(
      * were shown at the same time.
      */
     fun refreshSubtitleVisibility() {
-        val enabled = subtitlePreferences.translateSubtitles().get()
+        // A video that already has Spanish subtitles is never translated in real time
+        val enabled = subtitlePreferences.translateSubtitles().get() && !hasSpanishSubtitles
         val showOriginal = subtitlePreferences.translationShowOriginal().get()
         isOriginalSubtitleHidden = !enabled || showOriginal
         MPVLib.setPropertyString("sub-visibility", if (enabled && !showOriginal) "no" else "yes")
@@ -407,6 +418,16 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     private fun translateSubtitle(rawText: String) {
+        // Real-time translation is only for videos without Spanish subtitles: when the video already
+        // has an es-ES / es-419 track, that track is shown as it is and nothing gets translated.
+        if (hasSpanishSubtitles) {
+            translationRequestId++
+            lastRequestedText = ""
+            translationJob?.cancel()
+            _translatedSubtitle.update { "" }
+            return
+        }
+
         val text = SubtitleTranslator.clean(rawText)
         if (text.isEmpty()) {
             translationRequestId++
@@ -479,8 +500,8 @@ class PlayerViewModel @JvmOverloads constructor(
         )
         viewModelScope.launchNonCancellable {
             try {
-                val uri = exporter.export()
-                eventChannel.send(Event.VideoExported(uri))
+                val result = exporter.export()
+                eventChannel.send(Event.VideoExported(result.uri, result.mode))
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e) { "Video export failed" }
                 eventChannel.send(Event.VideoExportError(e))
@@ -520,7 +541,9 @@ class PlayerViewModel @JvmOverloads constructor(
 
     // ====== Gemini audio subtitles ======
 
-    private val geminiGenerator by lazy { GeminiSubtitleGenerator(activity.applicationContext) }
+    private val geminiGenerator by lazy {
+        GeminiSubtitleGenerator(activity.applicationContext, subtitleTranslator = subtitleTranslator)
+    }
     private var geminiJob: Job? = null
 
     // Bumped every time the generator is (re)started so that late callbacks of an old run are ignored
@@ -530,6 +553,9 @@ class PlayerViewModel @JvmOverloads constructor(
     // True once mpv has loaded the current file: the audio can't be read before that
     private var isMediaLoaded = false
     private var geminiSrtPath: String? = null
+
+    /** Subtitle track that was selected before the generated one was added, restored when it goes away. */
+    private var subtitleIdBeforeGemini: Int? = null
 
     /**
      * (Re)starts the generation of Spanish subtitles from the audio whenever the settings, the prompt,
@@ -551,7 +577,14 @@ class PlayerViewModel @JvmOverloads constructor(
     fun onFileLoadedForGemini() {
         viewModelScope.launch {
             isMediaLoaded = true
-            restartGeminiSubtitles()
+            try {
+                restartGeminiSubtitles()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // A failure here must never take the player down: it only costs the subtitles
+                logcat(LogPriority.ERROR, e) { "Gemini subtitles could not be started" }
+            }
         }
     }
 
@@ -562,6 +595,7 @@ class PlayerViewModel @JvmOverloads constructor(
         geminiJob?.cancel()
         geminiJob = null
         geminiSrtPath = null
+        subtitleIdBeforeGemini = null
     }
 
     private fun restartGeminiSubtitles() {
@@ -574,10 +608,20 @@ class PlayerViewModel @JvmOverloads constructor(
 
         if (!subtitlePreferences.geminiSubtitles().get()) {
             removeGeminiTrack()
+            restoreSubtitlesAfterGemini()
             return
         }
 
+        // Only the generated subtitles should be on screen: the real-time translation overlay
+        // would draw a second line on top of them.
+        if (subtitlePreferences.translateSubtitles().get()) {
+            subtitlePreferences.translateSubtitles().set(false)
+        }
+
+        // The backup key also works on its own: if the main one was never set, it is used as
+        // the main key instead of leaving the feature dead.
         val apiKey = subtitlePreferences.geminiApiKey().get().trim()
+            .ifBlank { subtitlePreferences.geminiBackupApiKey().get().trim() }
         if (apiKey.isEmpty()) {
             activity.showToast(activity.stringResource(AYMR.strings.toast_gemini_missing_key))
             return
@@ -586,40 +630,52 @@ class PlayerViewModel @JvmOverloads constructor(
         val prompt = subtitlePreferences.geminiPrompt().get()
 
         geminiJob = viewModelScope.launchIO {
-            // mpv may still be picking the audio track right after the file is loaded
-            delay(1500)
-            val session = buildGeminiSession(apiKey, model, prompt)
-            if (session == null) {
-                activity.showToast(activity.stringResource(AYMR.strings.toast_gemini_no_audio))
-                return@launchIO
-            }
-            activity.showToast(activity.stringResource(AYMR.strings.toast_gemini_started))
+            try {
+                // mpv may still be picking the audio track right after the file is loaded
+                delay(1500)
+                val session = buildGeminiSession(apiKey, model, prompt)
+                if (session == null) {
+                    activity.showToast(activity.stringResource(AYMR.strings.toast_gemini_no_audio))
+                    return@launchIO
+                }
+                activity.showToast(activity.stringResource(AYMR.strings.toast_gemini_started))
 
-            geminiGenerator.run(
-                session = session,
-                position = { pos.value },
-                duration = { duration.value },
-                listener = object : GeminiSubtitleGenerator.Listener {
-                    override fun onSubtitlesUpdated(srt: File) {
-                        if (generation == geminiGeneration) showGeminiTrack(srt)
-                    }
-
-                    override fun onFailure(failure: GeminiSubtitleGenerator.Failure) {
-                        if (generation != geminiGeneration) return
-                        val message = when (failure) {
-                            GeminiSubtitleGenerator.Failure.InvalidKey ->
-                                activity.stringResource(AYMR.strings.toast_gemini_invalid_key)
-                            is GeminiSubtitleGenerator.Failure.ModelUnavailable ->
-                                activity.stringResource(AYMR.strings.toast_gemini_model_error, failure.message)
-                            GeminiSubtitleGenerator.Failure.NoAudio ->
-                                activity.stringResource(AYMR.strings.toast_gemini_no_audio)
-                            is GeminiSubtitleGenerator.Failure.Other ->
-                                activity.stringResource(AYMR.strings.toast_gemini_failed, failure.message)
+                geminiGenerator.run(
+                    session = session,
+                    position = { pos.value },
+                    duration = { duration.value },
+                    listener = object : GeminiSubtitleGenerator.Listener {
+                        override fun onSubtitlesUpdated(srt: File) {
+                            if (generation == geminiGeneration) showGeminiTrack(srt)
                         }
-                        activity.showToast(message)
-                    }
-                },
-            )
+
+                        override fun onFailure(failure: GeminiSubtitleGenerator.Failure) {
+                            if (generation != geminiGeneration) return
+                            val message = when (failure) {
+                                GeminiSubtitleGenerator.Failure.InvalidKey ->
+                                    activity.stringResource(AYMR.strings.toast_gemini_invalid_key)
+                                is GeminiSubtitleGenerator.Failure.ModelUnavailable ->
+                                    activity.stringResource(AYMR.strings.toast_gemini_model_error, failure.message)
+                                GeminiSubtitleGenerator.Failure.NoAudio ->
+                                    activity.stringResource(AYMR.strings.toast_gemini_no_audio)
+                                is GeminiSubtitleGenerator.Failure.Other ->
+                                    activity.stringResource(AYMR.strings.toast_gemini_failed, failure.message)
+                            }
+                            activity.showToast(message)
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // Errors (not only exceptions) are caught too: a missing native library or an
+                // out-of-memory while extracting the audio must only cost the subtitles, never
+                // crash the player a few seconds after the video started.
+                logcat(LogPriority.ERROR, e) { "Gemini subtitles failed" }
+                activity.showToast(
+                    activity.stringResource(AYMR.strings.toast_gemini_failed, e.message.orEmpty()),
+                )
+            }
         }
     }
 
@@ -686,6 +742,13 @@ class PlayerViewModel @JvmOverloads constructor(
             animeTitle = anime?.title,
             episodeName = episode?.name,
             prompt = prompt,
+            backupApiKey = subtitlePreferences.geminiBackupApiKey().get().trim(),
+            backupModels = GeminiSubtitleGenerator.parseBackupModels(
+                subtitlePreferences.geminiBackupModel().get(),
+            ),
+            // Transcription-only models (gemini-transcribe-1) come back in their original language:
+            // the free Google translator takes them to the language of the real-time translation.
+            googleTranslateTo = subtitlePreferences.translationLanguage().get().ifBlank { "es" },
         )
     }
 
@@ -697,18 +760,31 @@ class PlayerViewModel @JvmOverloads constructor(
         if (geminiSrtPath != null && geminiSrtPath != path) removeGeminiTrack()
         geminiSrtPath = path
         val trackId = findExternalSubtitleId(path)
-        if (trackId == null) {
-            MPVLib.command(
-                arrayOf(
-                    "sub-add",
-                    path,
-                    "select",
-                    activity.stringResource(AYMR.strings.gemini_subtitles_track_title),
-                    "es",
-                ),
-            )
-        } else {
-            MPVLib.command(arrayOf("sub-reload", trackId.toString()))
+        // mpv is not thread-safe for every call: every command goes through the main thread
+        activity.runOnUiThread {
+            try {
+                if (trackId == null) {
+                    // Only the generated subtitles should be visible: remember the subtitle track
+                    // the video brought (if any) and deselect it while the generated one is on.
+                    if (subtitleIdBeforeGemini == null) {
+                        subtitleIdBeforeGemini = MPVLib.getPropertyInt("sid")?.takeIf { it > 0 }
+                    }
+                    MPVLib.setPropertyString("sid", "no")
+                    MPVLib.command(
+                        arrayOf(
+                            "sub-add",
+                            path,
+                            "select",
+                            activity.stringResource(AYMR.strings.gemini_subtitles_track_title),
+                            "es",
+                        ),
+                    )
+                } else {
+                    MPVLib.command(arrayOf("sub-reload", trackId.toString()))
+                }
+            } catch (e: Throwable) {
+                logcat(LogPriority.ERROR, e) { "Gemini subtitles: could not add the subtitle track" }
+            }
         }
     }
 
@@ -716,18 +792,42 @@ class PlayerViewModel @JvmOverloads constructor(
         val path = geminiSrtPath ?: return
         geminiSrtPath = null
         if (activity.player.isExiting) return
-        findExternalSubtitleId(path)?.let { MPVLib.command(arrayOf("sub-remove", it.toString())) }
+        activity.runOnUiThread {
+            try {
+                findExternalSubtitleId(path)?.let { MPVLib.command(arrayOf("sub-remove", it.toString())) }
+            } catch (e: Throwable) {
+                logcat(LogPriority.ERROR, e) { "Gemini subtitles: could not remove the subtitle track" }
+            }
+        }
+    }
+
+    /** Puts back the subtitle track that was selected before the generated one was added. */
+    private fun restoreSubtitlesAfterGemini() {
+        val previousId = subtitleIdBeforeGemini ?: return
+        subtitleIdBeforeGemini = null
+        activity.runOnUiThread {
+            try {
+                MPVLib.setPropertyString("sid", previousId.toString())
+            } catch (e: Throwable) {
+                logcat(LogPriority.ERROR, e) { "Gemini subtitles: could not restore the previous subtitles" }
+            }
+        }
     }
 
     private fun findExternalSubtitleId(path: String): Int? {
-        val count = MPVLib.getPropertyInt("track-list/count") ?: return null
-        for (i in 0 until count) {
-            if (MPVLib.getPropertyString("track-list/$i/type") != "sub") continue
-            if (MPVLib.getPropertyString("track-list/$i/external-filename") == path) {
-                return MPVLib.getPropertyInt("track-list/$i/id")
+        return try {
+            val count = MPVLib.getPropertyInt("track-list/count") ?: return null
+            for (i in 0 until count) {
+                if (MPVLib.getPropertyString("track-list/$i/type") != "sub") continue
+                if (MPVLib.getPropertyString("track-list/$i/external-filename") == path) {
+                    return MPVLib.getPropertyInt("track-list/$i/id")
+                }
             }
+            null
+        } catch (e: Throwable) {
+            logcat(LogPriority.ERROR, e) { "Gemini subtitles: could not read the track list" }
+            null
         }
-        return null
     }
 
     init {
@@ -850,10 +950,25 @@ class PlayerViewModel @JvmOverloads constructor(
             _subtitleTracks.update { subTracks }
             _audioTracks.update { audioTracks }
 
+            // Real-time translation is only meant for videos without Spanish subtitles (es-ES or
+            // es-419): when the video already ships one, that track is used instead of translating.
+            hasSpanishSubtitles = subTracks.any { isSpanishLanguage(it.language) }
+            if (hasSpanishSubtitles && subtitlePreferences.translateSubtitles().get()) {
+                subtitlePreferences.translateSubtitles().set(false)
+                activity.showToast(activity.stringResource(AYMR.strings.translation_disabled_spanish_subs))
+            }
+
             if (!isLoadingTracks.value) {
                 onFinishLoadingTracks()
             }
         }
+    }
+
+    /** True for every Spanish variant the sources use: `es`, `spa`, `es-ES`, `es-419`, `es_LA`... */
+    private fun isSpanishLanguage(language: String?): Boolean {
+        val normalized = language?.trim()?.lowercase() ?: return false
+        return normalized == "es" || normalized == "spa" ||
+            normalized.startsWith("es-") || normalized.startsWith("es_")
     }
 
     /**
@@ -861,10 +976,15 @@ class PlayerViewModel @JvmOverloads constructor(
      * or select the first one in the list if trackSelect fails.
      */
     fun onFinishLoadingTracks() {
-        val preferredSubtitle = trackSelect.getPreferredTrackIndex(subtitleTracks.value)
-        (preferredSubtitle ?: subtitleTracks.value.firstOrNull())?.let {
-            activity.player.sid = it.id
-            activity.player.secondarySid = -1
+        // While the subtitles generated from the audio are on they are the only ones shown: the
+        // preferred-track selection must not bring the video's own subtitle back when the track
+        // list changes (adding the generated track triggers this method again).
+        if (geminiSrtPath == null) {
+            val preferredSubtitle = trackSelect.getPreferredTrackIndex(subtitleTracks.value)
+            (preferredSubtitle ?: subtitleTracks.value.firstOrNull())?.let {
+                activity.player.sid = it.id
+                activity.player.secondarySid = -1
+            }
         }
 
         val preferredAudio = trackSelect.getPreferredTrackIndex(audioTracks.value, subtitle = false)
@@ -2570,7 +2690,7 @@ class PlayerViewModel @JvmOverloads constructor(
         data class SetArtResult(val result: SetAsArt, val artType: ArtType) : Event()
         data class SavedImage(val result: SaveImageResult) : Event()
         data class ShareImage(val uri: Uri, val seconds: String) : Event()
-        data class VideoExported(val uri: Uri?) : Event()
+        data class VideoExported(val uri: Uri?, val mode: SubtitleVideoExporter.SaveMode) : Event()
         data class VideoExportError(val error: Throwable?) : Event()
         data object VideoExportRequiresNewerAndroid : Event()
     }

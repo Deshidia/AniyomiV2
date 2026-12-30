@@ -8,6 +8,7 @@ import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
 import eu.kanade.tachiyomi.ui.player.utils.GeminiSubtitleClient
+import eu.kanade.tachiyomi.ui.player.utils.GeminiSubtitleGenerator
 import eu.kanade.tachiyomi.ui.player.utils.SubtitleTranslator
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
@@ -130,6 +131,8 @@ object PlayerSettingsSubtitleScreen : SearchableSettings {
     private fun getGeminiGroup(subtitlePreferences: SubtitlePreferences): Preference.PreferenceGroup {
         // Never show the key itself in the list, only whether there is one
         val apiKey by subtitlePreferences.geminiApiKey().collectAsState()
+        val backupApiKey by subtitlePreferences.geminiBackupApiKey().collectAsState()
+        val backupModels by subtitlePreferences.geminiBackupModel().collectAsState()
         val prompt by subtitlePreferences.geminiPrompt().collectAsState()
 
         val items = mutableListOf<Preference.PreferenceItem<out Any>>(
@@ -151,10 +154,35 @@ object PlayerSettingsSubtitleScreen : SearchableSettings {
                 ),
             ),
             Preference.PreferenceItem.EditTextInfoPreference(
+                preference = subtitlePreferences.geminiBackupApiKey(),
+                dialogSubtitle = stringResource(AYMR.strings.pref_gemini_backup_api_key_info),
+                title = stringResource(AYMR.strings.pref_gemini_backup_api_key),
+                subtitle = stringResource(
+                    if (backupApiKey.isBlank()) {
+                        AYMR.strings.pref_gemini_backup_api_key_not_set
+                    } else {
+                        AYMR.strings.pref_gemini_backup_api_key_set
+                    },
+                ),
+            ),
+            Preference.PreferenceItem.EditTextInfoPreference(
                 preference = subtitlePreferences.geminiModel(),
                 dialogSubtitle = stringResource(AYMR.strings.pref_gemini_model_info),
                 title = stringResource(AYMR.strings.pref_gemini_model),
                 validate = { it.isNotBlank() },
+            ),
+            Preference.PreferenceItem.EditTextInfoPreference(
+                preference = subtitlePreferences.geminiBackupModel(),
+                dialogSubtitle = stringResource(AYMR.strings.pref_gemini_backup_model_info),
+                title = stringResource(AYMR.strings.pref_gemini_backup_model),
+                subtitle = stringResource(
+                    if (backupModels.isBlank()) {
+                        AYMR.strings.pref_gemini_backup_api_key_not_set
+                    } else {
+                        AYMR.strings.pref_gemini_backup_models_set
+                    },
+                    GeminiSubtitleGenerator.parseBackupModels(backupModels).size,
+                ),
             ),
             // While the preference is empty the dialog starts from the default prompt
             Preference.PreferenceItem.MultiLineEditTextPreference(
@@ -181,7 +209,9 @@ object PlayerSettingsSubtitleScreen : SearchableSettings {
         }
 
         return Preference.PreferenceGroup(
-            title = stringResource(AYMR.strings.pref_category_gemini_subtitles),
+            // The version suffix makes it easy to check which build is really running on the device
+            title = stringResource(AYMR.strings.pref_category_gemini_subtitles) +
+                " (v${GeminiSubtitleClient.FEATURE_VERSION})",
             preferenceItems = items.toPersistentList(),
         )
     }
