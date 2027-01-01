@@ -1,0 +1,10 @@
+# Only the JNI entry points of libffmpeg_export.so are visible from outside: the ffmpeg, x264, libass,
+# freetype and mbedtls code inside stays private to this library and can't clash with the ffmpeg the
+# player and the downloader share (libavcodec.so and friends).
+{
+  global:
+    Java_*;
+    JNI_OnLoad;
+  local:
+    *;
+};

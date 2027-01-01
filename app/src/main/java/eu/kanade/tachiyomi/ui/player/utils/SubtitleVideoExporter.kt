@@ -13,6 +13,8 @@ import com.arthenica.ffmpegkit.FFprobeKit
 import com.arthenica.ffmpegkit.LogCallback
 import com.arthenica.ffmpegkit.ReturnCode
 import com.arthenica.ffmpegkit.StatisticsCallback
+import com.yubyf.truetypeparser.TTFFile
+import kotlinx.coroutines.Dispatchers
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.network.GET
@@ -25,16 +27,21 @@ import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.notify
 import `is`.xyz.mpv.MPVLib
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import okhttp3.Headers
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.i18n.aniyomi.AYMR
 import uy.kohesive.injekt.injectLazy
 import java.io.File
+import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -46,10 +53,13 @@ import kotlin.math.roundToInt
  * the phone's Downloads folder through [MediaStore], so no storage permission is needed on
  * Android 10+ (the only versions this feature is offered on).
  *
- * Not every ffmpeg build can burn subtitles into the image (that needs libass *and* a video encoder),
- * so the export walks down this ladder until something works:
+ * The subtitles are burned into the picture by libass, the same engine the player uses, from an ASS
+ * file with the style of the app (see [buildStyledAss]); the result is encoded with x264. Both live
+ * in [FfmpegExport], an ffmpeg of its own for this feature, because the ffmpeg the player and the
+ * downloader share has neither. The export walks down this ladder until something works:
  *
- * 1. **Burned in**: the styled subtitles become part of the picture (MP4).
+ * 1. **Burned in**: the styled subtitles become part of the picture (MP4, H.264). Only on arm64
+ *    phones, where that ffmpeg exists.
  * 2. **MP4 with a selectable track**: the video and every audio track are copied as they are and the
  *    subtitles travel inside the file as a `mov_text` track. An `.srt` file is saved next to the
  *    video as well, so every player shows them. If the audio codec can't live inside MP4, only the
@@ -68,6 +78,7 @@ class SubtitleVideoExporter(
 ) {
 
     private val network: NetworkHelper by injectLazy()
+    private val storageManager: StorageManager by injectLazy()
 
     /** One subtitle line with its timing, already stripped of any markup. */
     data class Cue(val startMs: Long, val endMs: Long, val text: String)
@@ -131,32 +142,41 @@ class SubtitleVideoExporter(
 
         val trackIndex = trackProvider() ?: throw NoSubtitleTrackException()
         val subtitleFile = resolveSubtitleFile(trackIndex)
-        val cues = parseCues(subtitleFile.readText())
+        val cues = withContext(Dispatchers.IO) { parseCues(subtitleFile.readText()) }
         if (cues.isEmpty()) throw IOException("No subtitle text found in the track")
 
         val texts = translateCues(cues)
-        val assFile = buildStyledAss(cues, texts)
-        val srtFile = buildSrtFile(cues, texts)
+        val font = prepareSubtitleFont()
+        val assFile = withContext(Dispatchers.IO) { buildStyledAss(cues, texts, font.family) }
+        val srtFile = withContext(Dispatchers.IO) { buildSrtFile(cues, texts) }
         val mp4File = File(context.cacheDir, EXPORT_FILE_NAME)
         val mkvFile = File(context.cacheDir, EXPORT_MKV_FILE_NAME)
 
         try {
-            val inputs = buildInputs(srtFile)
-
-            // 1. Burned into the picture: only possible on ffmpeg builds with libass and an
-            //    h264 encoder. The one the app ships has neither, but a fork with them works too.
-            try {
-                burn(assFile, inputs, mp4File)
-                verifyStreams(mp4File, requireSubtitleTrack = false)
-                return ExportResult(saveToDownloads(mp4File, "$outputName.mp4", "video/mp4"), SaveMode.BURNED_IN)
-            } catch (e: IOException) {
-                logcat(LogPriority.WARN, e) {
-                    "Could not burn the subtitles into the video; saving them as a track instead"
+            // 1. Burned into the picture by libass, encoded with x264. The audio is copied as it
+            //    is; when its codec can't live inside MP4 the same encode is tried again with the
+            //    audio converted to AAC.
+            if (FfmpegExport.isAvailable) {
+                for (reencodeAudio in listOf(false, true)) {
+                    try {
+                        burn(assFile, font.directory, mp4File, reencodeAudio)
+                        verifyStreams(mp4File, requireSubtitleTrack = false)
+                        return ExportResult(
+                            saveToDownloads(mp4File, "$outputName.mp4", "video/mp4"),
+                            SaveMode.BURNED_IN,
+                        )
+                    } catch (e: IOException) {
+                        logcat(LogPriority.WARN, e) {
+                            "Could not burn the subtitles into the video (audio re-encoded: $reencodeAudio)"
+                        }
+                        mp4File.delete()
+                    }
                 }
-                mp4File.delete()
+                logcat(LogPriority.WARN) { "Burning the subtitles failed; saving them as a track instead" }
             }
 
             // 2. MP4 with everything copied and the subtitles as a selectable mov_text track
+            val inputs = buildInputs(srtFile)
             try {
                 muxSubtitles(inputs, mp4File, trackIndex, reencodeAudio = false)
                 verifyStreams(mp4File, requireSubtitleTrack = true)
@@ -189,6 +209,7 @@ class SubtitleVideoExporter(
             subtitleFile.delete()
             assFile.delete()
             srtFile.delete()
+            font.directory?.deleteRecursively()
             mp4File.delete()
             mkvFile.delete()
             context.cancelNotification(Notifications.ID_VIDEO_EXPORT)
@@ -275,8 +296,8 @@ class SubtitleVideoExporter(
         inputArgsFor(video.videoUrl, video.headers, video.ffmpegStreamArgs)
 
     /**
-     * Everything ffmpeg has to read: the video, each separate audio track of the source (same ones
-     * the player listens to, headers included) and the translated subtitles.
+     * Everything ffmpeg-kit has to read: the video, each separate audio track of the source (same ones
+     * the player listens to, headers included) and the subtitle file.
      */
     private fun buildInputs(subtitleFile: File): Inputs {
         val audioInputs = video.audioTracks
@@ -506,8 +527,7 @@ class SubtitleVideoExporter(
      * app (font, size, colors, border, justification and position), so the exported video looks
      * like what the player shows.
      */
-    private fun buildStyledAss(cues: List<Cue>, texts: List<String>): File {
-        val fontName = preferences.subtitleFont().get()
+    private fun buildStyledAss(cues: List<Cue>, texts: List<String>, fontName: String): File {
         val fontSize = (preferences.subtitleFontSize().get() * preferences.subtitleFontScale().get()).roundToInt()
         val bold = if (preferences.boldSubtitles().get()) -1 else 0
         val italic = if (preferences.italicSubtitles().get()) -1 else 0
@@ -604,26 +624,176 @@ class SubtitleVideoExporter(
 
     // ===== Encoding =====
 
-    /** Burns the styled subtitles into the picture; needs an ffmpeg build with libass and libx264. */
-    private suspend fun burn(subtitleFile: File, inputs: Inputs, outputFile: File) {
-        val filter = "subtitles=filename=${subtitleFile.absolutePath}:fontsdir=$SYSTEM_FONTS_DIR"
-        runFfmpeg(
-            inputs.inputArgs + inputs.audioMaps + listOf(
-                "-vf", filter,
-                "-c:v", "libx264",
-                "-crf", "23",
-                "-preset", "veryfast",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-movflags", "+faststart",
-            ) + outputVideoArgs() + listOf(
-                "-y", outputFile.absolutePath,
-            ),
-        ) { percent -> notifyEncoding(percent) }
+    // ===== Burning the subtitles into the picture =====
 
-        if (!outputFile.exists() || outputFile.length() == 0L) {
-            throw IOException("Video export failed")
+    /** The font the exported subtitles are drawn with, and where ffmpeg finds its files. */
+    private class SubtitleFont(
+        /** Family name as written inside the font files (what the ASS style refers to). */
+        val family: String,
+        /** Directory with the font files for libass, or null to let it look for fonts on its own. */
+        val directory: File?,
+    )
+
+    /**
+     * Picks the font the player uses for the subtitles and makes it available to libass.
+     *
+     * libass finds fonts by the family name written inside the files, and on Android there is no
+     * font configuration for it to search in, so the files it needs are put in a directory of their
+     * own (`fontsdir`): the font the user imported into the app, or the system font of the family
+     * they chose (the default "Sans Serif" is Roboto on most phones).
+     */
+    private suspend fun prepareSubtitleFont(): SubtitleFont = withContext(Dispatchers.IO) {
+        val wanted = preferences.subtitleFont().get()
+        val directory = File(context.cacheDir, FONTS_DIR_NAME)
+        directory.deleteRecursively()
+        directory.mkdirs()
+
+        fun familyOf(input: InputStream): String? = runCatching {
+            TTFFile.open(input).families.values.firstOrNull()
+        }.getOrNull()
+
+        val imported = storageManager.getFontsDirectory()
+            ?.listFiles()
+            ?.firstOrNull { file ->
+                val name = file.name?.lowercase() ?: return@firstOrNull false
+                (name.endsWith(".ttf") || name.endsWith(".otf")) &&
+                    file.openInputStream().use { familyOf(it) }?.equals(wanted, true) == true
+            }
+        if (imported != null) {
+            imported.openInputStream().use { input ->
+                File(directory, imported.name ?: "subtitle.ttf").outputStream().use { input.copyTo(it) }
+            }
+            return@withContext SubtitleFont(wanted, directory)
         }
+
+        val system = File(SYSTEM_FONTS_DIR).listFiles().orEmpty()
+            .filter { it.extension.equals("ttf", true) || it.extension.equals("otf", true) }
+        val families = system.associateWith { file -> file.inputStream().use { familyOf(it) } }
+        val family = listOf(wanted, "Roboto", "Noto Sans").firstOrNull { candidate ->
+            families.values.any { it?.equals(candidate, true) == true }
+        }
+        if (family == null) {
+            directory.deleteRecursively()
+            return@withContext SubtitleFont(wanted, null)
+        }
+
+        // Every face of the family (regular, bold, italic...), so libass doesn't have to fake them
+        families.forEach { (file, fileFamily) ->
+            if (fileFamily.equals(family, ignoreCase = true)) {
+                file.copyTo(File(directory, file.name), overwrite = true)
+            }
+        }
+        SubtitleFont(family, directory)
+    }
+
+    /**
+     * Burns the styled subtitles into the picture with libass and encodes the result as H.264,
+     * with the ffmpeg of [FfmpegExport].
+     *
+     * The video is encoded again (the picture changes, so it can't be copied) at a quality that
+     * keeps it visually close to the source; the audio is copied as it is or converted to AAC.
+     */
+    private suspend fun burn(
+        assFile: File,
+        fontsDirectory: File?,
+        outputFile: File,
+        reencodeAudio: Boolean,
+    ) {
+        // Descriptors of the sources opened on behalf of ffmpeg: they must outlive the run
+        val opened = ArrayList<Closeable>()
+        try {
+            val sources = withContext(Dispatchers.IO) {
+                // Sources that don't start at 0 (some MKV files start minutes in) are moved to 0 as
+                // a whole, so the copied audio keeps matching the picture, which starts at 0
+                val startOffset = probeStartTimeSeconds()?.takeIf { abs(it) >= 1.0 }?.let { listOf("-itsoffset", (-it).toString()) }.orEmpty()
+                val videoArgs = startOffset + exportInputFor(video.videoUrl, video.ffmpegStreamArgs, opened)
+                val audioInputs = video.audioTracks
+                    .filter { it.url.isNotBlank() }
+                    .map { exportInputFor(it.url, null, opened) }
+                listOf(videoArgs) + audioInputs
+            }
+
+            val audioMaps = if (sources.size == 1) {
+                listOf("-map", "0:a?") // the audio lives inside the video input, if it is there
+            } else {
+                (1 until sources.size).flatMap { listOf("-map", "$it:a?") }
+            }
+            val filter = buildString {
+                // Timestamps start at 0, like the ones in the subtitle file
+                append("setpts=PTS-STARTPTS,subtitles=filename='").append(assFile.absolutePath).append('\'')
+                if (fontsDirectory != null) {
+                    append(":fontsdir='").append(fontsDirectory.absolutePath).append('\'')
+                }
+                // x264 in the MP4 takes 8-bit YUV: 10-bit sources are converted on the way out
+                append(",format=yuv420p")
+            }
+            val audioArgs = if (reencodeAudio) {
+                // Starting at 0 like the picture, so both stay in sync
+                listOf("-af", "asetpts=PTS-STARTPTS", "-c:a", "aac", "-b:a", "192k")
+            } else {
+                listOf("-c:a", "copy")
+            }
+
+            val code = FfmpegExport.run(
+                listOf("-nostdin", "-hide_banner", "-y") + sources.flatten() + listOf("-map", "0:v:0") +
+                    audioMaps + listOf("-vf", filter, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20") +
+                    audioArgs + listOf("-movflags", "+faststart") + outputVideoArgs() +
+                    listOf(outputFile.absolutePath),
+            ) { line -> onExportLog(line) }
+
+            if (code != 0 || !outputFile.exists() || outputFile.length() == 0L) {
+                throw IOException("ffmpeg exited with code $code")
+            }
+        } finally {
+            opened.forEach { runCatching { it.close() } }
+        }
+    }
+
+    /**
+     * Input arguments of [FfmpegExport] for one url. Like [inputArgsFor], but `content://` sources
+     * can't be handed over the ffmpeg-kit way (its `saf:` protocol): the file is opened here and
+     * ffmpeg reads it through its descriptor.
+     */
+    private fun exportInputFor(
+        url: String,
+        streamArgs: List<Pair<String, String>>?,
+        opened: MutableList<Closeable>,
+    ): List<String> {
+        if (!url.startsWith("content://")) return inputArgsFor(url, video.headers, streamArgs)
+
+        val descriptor = context.contentResolver.openFileDescriptor(url.toUri(), "r")
+            ?: throw IOException("Can't open $url")
+        opened += descriptor
+        return listOf("-i", "/proc/self/fd/${descriptor.fd}")
+    }
+
+    /** Where the video's timestamps start, in seconds (null when ffprobe can't tell). */
+    private suspend fun probeStartTimeSeconds(): Double? = withContext(Dispatchers.IO) {
+        val session = FFprobeKit.executeWithArguments(
+            (listOf("-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0") +
+                videoInputArguments()).toTypedArray(),
+        )
+        if (!ReturnCode.isSuccess(session.returnCode)) return@withContext null
+        session.output.trim().toDoubleOrNull()
+    }
+
+    /** Follows ffmpeg's progress reports and shows them in the notification. */
+    private fun onExportLog(line: String) {
+        logcat(LogPriority.DEBUG) { line }
+        val at = line.indexOf("time=")
+        if (at < 0 || durationMillis <= 0) return
+        val millis = parseExportTime(line.substring(at + 5).trim())
+        if (millis > 0) notifyEncoding((millis * 100 / durationMillis).toInt().coerceIn(0, 100))
+    }
+
+    /** `HH:MM:SS.cc` (the `time=` field of ffmpeg's progress lines) to milliseconds. */
+    private fun parseExportTime(text: String): Long {
+        val parts = text.takeWhile { !it.isWhitespace() }.split(':')
+        if (parts.size != 3) return 0
+        val hours = parts[0].toLongOrNull() ?: return 0
+        val minutes = parts[1].toLongOrNull() ?: return 0
+        val seconds = parts[2].toDoubleOrNull() ?: return 0
+        return ((hours * 60 + minutes) * 60 * 1000 + seconds * 1000).toLong()
     }
 
     /**
@@ -877,6 +1047,9 @@ class SubtitleVideoExporter(
         private const val PLAY_RES_Y = 720
         private const val SUBTITLE_BOTTOM_MARGIN = 22
         private const val SYSTEM_FONTS_DIR = "/system/fonts"
+
+        /** Where the font files of an export are copied for libass (deleted when it is over). */
+        private const val FONTS_DIR_NAME = "export_fonts"
         private const val TRANSLATION_NOTIFICATION_STEP = 5
 
         private const val EXPORT_FILE_NAME = "aniyomi_export.mp4"

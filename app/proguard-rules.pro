@@ -21,6 +21,10 @@
 -keep,allowoptimization class is.xyz.mpv.** { public protected *; }
 -keep,allowoptimization class com.arthenica.** { public protected *; }
 
+# Video export with burned-in subtitles: libffmpeg_export.so looks its methods up by name
+-keep class eu.kanade.tachiyomi.ui.player.utils.FfmpegExport { *; }
+-keep class eu.kanade.tachiyomi.ui.player.utils.FfmpegExport$Listener { *; }
+
 # From extensions-lib
 -keep,allowoptimization class eu.kanade.tachiyomi.network.interceptor.RateLimitInterceptorKt { public protected *; }
 -keep,allowoptimization class eu.kanade.tachiyomi.network.interceptor.SpecificHostRateLimitInterceptorKt { public protected *; }

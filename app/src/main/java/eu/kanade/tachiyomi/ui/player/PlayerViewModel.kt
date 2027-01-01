@@ -542,7 +542,9 @@ class PlayerViewModel @JvmOverloads constructor(
     // ====== Gemini audio subtitles ======
 
     private val geminiGenerator by lazy {
-        GeminiSubtitleGenerator(activity.applicationContext, subtitleTranslator = subtitleTranslator)
+        // `translator` is the parameter of the generator's constructor: it is what turns the
+        // transcript of transcription-only models (gemini-transcribe-1) into Spanish.
+        GeminiSubtitleGenerator(activity.applicationContext, translator = subtitleTranslator)
     }
     private var geminiJob: Job? = null
 
